@@ -1,0 +1,21 @@
+POST auth/otp/send 200
+POST auth/otp/verify 200
+GET bookings/my-bookings?limit=20&filter=CANCELLED 200
+GET tickets/booking/:id 200
+GET tickets/number/:value 200
+GET tickets/number/:value 200
+GET tickets/number/:value 200
+passenger fields id,bookingId,name,age,gender,seatNo,fare,seatTypeId,isAcSeat
+PDF header, owner and no-store verified
+GET tickets/booking/:id/pdf 404
+POST auth/otp/send 200
+POST auth/otp/verify 200
+GET tickets/booking/:id 404
+GET tickets/booking/:id/pdf 404
+GET users/profile 200
+PATCH users/profile 200
+PATCH users/profile 200
+POST users/passengers 200
+PATCH users/passengers/:id 200
+DELETE users/passengers/:id 200
+GET users/passengers 200

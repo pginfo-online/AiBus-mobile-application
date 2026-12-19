@@ -1,0 +1,973 @@
+package com.worknai.aibus.feature
+
+import androidx.lifecycle.*
+import com.worknai.aibus.BuildConfig
+import com.worknai.aibus.data.Repository
+import com.worknai.aibus.domain.*
+import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.IOException
+import java.time.LocalDate
+import javax.inject.Inject
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+import kotlinx.serialization.json.*
+import retrofit2.HttpException
+
+enum class Page(val title: String) {
+    Home("AiBus"),
+    Origin("From"),
+    Destination("To"),
+    Results("Buses"),
+    Seats("Select seats"),
+    Points("Boarding & dropping"),
+    Passengers("Passenger information"),
+    Review("Review journey"),
+    Trips("Bookings"),
+    Offers("Offers"),
+    PickOffer("Choose offer"),
+    Ticket("Ticket details"),
+    Personal("Personal information"),
+    Directory("Saved passengers"),
+    Account("My account"),
+    Help("Help");
+
+    companion object {
+        fun fromRoute(route: String?): Page = entries.firstOrNull { it.name == route } ?: Home
+    }
+}
+
+data class Rider(val name: String = "", val age: String = "", val gender: String = "") {
+    val validName
+        get() =
+            name.trim().let { value ->
+                value.length in 2..100 &&
+                    value.count(Char::isLetter) >= 2 &&
+                    value.matches(Regex("""\p{L}[\p{L}\p{M} .'’\-]*"""))
+            }
+
+    fun valid(seat: Seat) =
+        validName &&
+            age.toIntOrNull() in 1..120 &&
+            gender in listOf("M", "F") &&
+            (seat.restriction.isEmpty() || gender == seat.restriction)
+}
+
+data class State(
+    val from: City? = null,
+    val to: City? = null,
+    val date: LocalDate = today(),
+    val busy: Boolean = false,
+    val initializing: Boolean = false,
+    val writing: Boolean = false,
+    val message: String? = null,
+    val recent: List<Route> = emptyList(),
+    val cities: List<City> = emptyList(),
+    val buses: List<Bus> = emptyList(),
+    val bus: Bus? = null,
+    val chart: Chart? = null,
+    val selected: List<Seat> = emptyList(),
+    val pickup: Pickup? = null,
+    val drop: Drop? = null,
+    val riders: Map<String, Rider> = emptyMap(),
+    val phone: String = "",
+    val email: String = "",
+    val wallet: Boolean = false,
+    val women: Boolean = false,
+    val coupon: String = "",
+    val hold: Hold? = null,
+    val signed: Boolean = false,
+    val otpPhone: String? = null,
+    val otpCooldownSeconds: Int = 0,
+    val testCode: String? = null,
+    val balance: String? = null,
+    val trips: List<Trip> = emptyList(),
+    val cursor: String? = null,
+    val trip: Trip? = null,
+    val quote: Quote? = null,
+    val uncertain: Boolean = false,
+    val resumableId: String? = null,
+    val cached: Boolean = false,
+    val personal: JsonObject? = null,
+    val formVersion: Int = 0,
+    val directoryLoaded: Boolean = false,
+    val savedRiders: List<SavedPassenger> = emptyList(),
+    val filter: TripFilter = TripFilter.All,
+    val historyCached: Boolean = false,
+    val discount: Discount? = null,
+    val preferredCode: String = "",
+) {
+    val validRoute
+        get() =
+            from != null &&
+                to != null &&
+                from.providerCityId != to.providerCityId &&
+                date >= today()
+
+    val route
+        get() = Route(requireNotNull(from), requireNotNull(to), date.toString())
+
+    val validForm
+        get() =
+            selected.isNotEmpty() &&
+                selected.all { riders[it.seat_no]?.valid(it) == true } &&
+                phone.matches(Regex("[6-9][0-9]{9}")) &&
+                email.matches(Regex("[^@\\s]+@[^@\\s]+\\.[^@\\s]+"))
+
+    fun reservation(): Reservation {
+        require(validForm)
+        val passengers =
+            selected.map { seat ->
+                val r = riders.getValue(seat.seat_no)
+                Passenger(
+                    seat.seat_no,
+                    seat.seat_type,
+                    seat.total_fare,
+                    r.name.trim(),
+                    r.age.toInt(),
+                    r.gender,
+                    bus!!.IsAC,
+                )
+            }
+        return Reservation(
+            route,
+            bus!!,
+            pickup!!,
+            drop!!,
+            selected,
+            Contact(passengers.first().name, email, phone),
+            passengers,
+            wallet,
+            coupon.trim(),
+        )
+    }
+}
+
+sealed interface Effect {
+    data class Open(val page: Page, val reset: Boolean = false) : Effect
+
+    data class Pay(val options: String) : Effect
+}
+
+private fun extractServerErrorMessage(e: HttpException): String? =
+    runCatching {
+            val raw = e.response()?.errorBody()?.string() ?: return@runCatching null
+            val obj = Json.parseToJsonElement(raw).jsonObject
+            val err = obj["error"]?.jsonObject ?: obj
+            err["message"]?.jsonPrimitive?.contentOrNull?.takeIf {
+                it.isNotBlank() && it.length <= 200
+            }
+        }
+        .getOrNull()
+
+fun errorText(e: Exception, write: Boolean): String =
+    when {
+        write && e is HttpException && e.code() == 408 ->
+            "Outcome pending. Check your bookings before trying again."
+        e is HttpException && e.code() == 429 ->
+            extractServerErrorMessage(e) ?: "Too many requests. Wait a minute before trying again."
+        e is HttpException && e.code() == 401 -> "Sign in again or check your credentials."
+        e is HttpException && e.code() in 400..499 ->
+            extractServerErrorMessage(e)
+                ?: when (e.code()) {
+                    409 -> "Availability changed. Check your bookings and refresh the seat map."
+                    404 -> "We couldn’t find that record. Check the route or account."
+                    else -> "Request declined. Check your details and availability."
+                }
+        write -> "Outcome pending. Check your bookings before trying again."
+        e is IOException -> "Can’t reach AiBus. Check your connection and retry."
+        else -> "Couldn’t load this information. Please try again."
+    }
+
+@HiltViewModel
+class TravelViewModel
+@Inject
+constructor(private val repo: Repository, private val saved: SavedStateHandle) : ViewModel() {
+    private val current =
+        MutableStateFlow(
+            State(
+                date =
+                    saved
+                        .get<String>("date")
+                        ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                        ?.coerceAtLeast(today()) ?: today(),
+                otpPhone = saved.get<String>("otpPhone"),
+                initializing = true,
+            )
+        )
+    val state = current.asStateFlow()
+    private val events = Channel<Effect>(Channel.BUFFERED)
+    val effects = events.receiveAsFlow()
+    val theme = repo.theme.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "System")
+    private var work: Job? = null
+    private var initJob: Job
+    private val s
+        get() = current.value
+
+    private fun change(block: State.() -> State) = current.update(block)
+
+    private fun runTask(
+        write: Boolean = false,
+        trackOutcome: Boolean = write,
+        block: suspend () -> Unit,
+    ) {
+        if (s.writing) return
+        work?.cancel()
+        change { copy(busy = true, writing = write, message = null) }
+        work =
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    block()
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (e: Exception) {
+                    ensureActive()
+                    if (s.signed && !repo.signedIn) change { State(recent = recent) }
+                    val ambiguous =
+                        trackOutcome && (e !is HttpException || e.code() >= 500 || e.code() == 408)
+                    change {
+                        copy(
+                            message = if (write && !trackOutcome && e is IOException) "Could not verify your hold. Retry with the same seat and passenger details." else errorText(e, write),
+                            uncertain = uncertain || ambiguous,
+                            signed = repo.signedIn,
+                        )
+                    }
+                } finally {
+                    if (isActive) change { copy(busy = false, writing = false) }
+                }
+            }
+    }
+
+    init {
+        initJob =
+            viewModelScope.launch(Dispatchers.IO) {
+                change { copy(busy = true) }
+                try {
+                    try {
+                        repo.init()
+                    } finally {
+                        change { copy(initializing = false, signed = repo.signedIn) }
+                    }
+                    val recent = repo.recent()
+                    change { copy(signed = repo.signedIn, recent = recent) }
+                    val id = repo.recover()
+                    if (id == null && repo.hasUnresolvedCheckout())
+                        change { copy(uncertain = true) }
+                    if (id != null) {
+                        changeTrip(repo.trip(id))
+                        open(Page.Ticket, true)
+                    }
+                } catch (_: Exception) {
+                    change {
+                        copy(
+                            initializing = false,
+                            signed = repo.signedIn,
+                            uncertain = repo.hasUnresolvedCheckout(),
+                        )
+                    }
+                } finally {
+                    change { copy(busy = false) }
+                }
+            }
+    }
+
+    private fun open(p: Page, reset: Boolean = false) {
+        events.trySend(Effect.Open(p, reset))
+    }
+
+    fun leave(clearCheckout: Boolean = false) {
+        if (!s.writing) {
+            work?.cancel()
+            if (clearCheckout) held = null
+            change {
+                if (clearCheckout)
+                    copy(
+                        busy = false,
+                        message = null,
+                        quote = null,
+                        hold = null,
+                        selected = emptyList(),
+                        riders = emptyMap(),
+                        discount = null,
+                    )
+                else copy(busy = false, message = null, quote = null)
+            }
+        }
+    }
+
+    fun restoreRoute(route: String?) {
+        val page = Page.fromRoute(route)
+        when (page) {
+            Page.Origin,
+            Page.Destination -> if (s.cities.isEmpty()) cities("")
+            Page.Personal -> if (s.signed && s.personal == null) profile()
+            Page.Directory -> if (s.signed && !s.directoryLoaded) directory()
+            Page.Trips -> if (s.trips.isEmpty()) history()
+            Page.Ticket -> if (s.trip == null) details()
+            else -> Unit
+        }
+    }
+
+    fun go(p: Page) {
+        if (s.writing) return
+        leave()
+        open(p)
+        when (p) {
+            Page.Destination,
+            Page.Origin -> cities("")
+            Page.Personal,
+            Page.Account -> if (s.signed) profile()
+            Page.Trips -> history()
+            Page.Directory,
+            Page.Passengers ->
+                if (s.signed)
+                    runTask {
+                        val riders = repo.passengers()
+                        change { copy(savedRiders = riders, directoryLoaded = true) }
+                    }
+            else -> Unit
+        }
+    }
+
+    suspend fun retryInterruptedCheckout() =
+        withContext(Dispatchers.IO) {
+            initJob.join()
+            var attempt = 0
+            while (isActive && s.uncertain && repo.hasUnresolvedCheckout()) {
+                delay(if (attempt++ < 4) 3000L else 30000L)
+                if (s.busy) continue
+                try {
+                    val id = repo.recover()
+                    if (id != null) {
+                        val latest = repo.trip(id)
+                        ensureActive()
+                        if (s.busy || !s.uncertain) return@withContext
+                        changeTrip(latest)
+                        change { copy(uncertain = false, message = null, hold = null) }
+                        held = null
+                        open(Page.Ticket, true)
+                        return@withContext
+                    }
+                    if (!repo.hasUnresolvedCheckout())
+                        change {
+                            copy(uncertain = false, message = "Hold expired. Please search again.")
+                        }
+                } catch (_: Exception) {
+                    ensureActive()
+                }
+            }
+        }
+
+    fun reconcile() = runTask {
+        val id = repo.recover() ?: s.trip?.takeIf { s.hold == null }?.id
+        if (id != null) {
+            changeTrip(repo.trip(id))
+            change { copy(uncertain = false) }
+            open(Page.Ticket, true)
+        } else {
+            change {
+                copy(
+                    message =
+                        "No linked booking yet. Allow the hold to expire before searching again."
+                )
+            }
+        }
+    }
+
+    fun clear() = change { copy(message = null, quote = null) }
+
+    fun mode(value: String) {
+        viewModelScope.launch { repo.theme(value) }
+    }
+
+    fun cities(q: String) = runTask {
+        change { copy(cities = emptyList()) }
+        if (q.isNotBlank()) delay(280)
+        val list = repo.cities(q.trim())
+        currentCoroutineContext().ensureActive()
+        change { copy(cities = list) }
+    }
+
+    fun choose(city: City, origin: Boolean) {
+        leave()
+        change { if (origin) copy(from = city) else copy(to = city) }
+    }
+
+    fun women(enabled: Boolean) = change { copy(women = enabled) }
+
+    fun swap() = change { copy(from = to, to = from) }
+
+    fun date(d: LocalDate) {
+        saved["date"] = d.toString()
+        change { copy(date = d) }
+    }
+
+    fun use(r: Route) {
+        change { copy(from = r.from, to = r.to) }
+    }
+
+    fun search(navigate: Boolean = true) {
+        if (!s.validRoute) return
+        val r = s.route
+        change { copy(buses = emptyList()) }
+        if (navigate) open(Page.Results)
+        runTask {
+            val list = repo.search(r)
+            val recent = repo.recent()
+            currentCoroutineContext().ensureActive()
+            change { copy(buses = list, recent = recent) }
+        }
+    }
+
+    fun chart(b: Bus, navigate: Boolean = true) {
+        val r = s.route
+        change {
+            copy(
+                bus = b,
+                chart = null,
+                selected = emptyList(),
+                pickup = null,
+                drop = null,
+                riders = emptyMap(),
+                hold = null,
+                coupon = preferredCode,
+                discount = null,
+                wallet = false,
+            )
+        }
+        if (navigate) open(Page.Seats)
+        runTask {
+            val chart = repo.chart(r, b)
+            change { copy(chart = chart) }
+        }
+    }
+
+    fun toggle(seat: Seat) = change {
+        when {
+            !seat.available -> this
+            seat in selected -> copy(selected = selected - seat, discount = null)
+            selected.size >= minOf(6, chart?.MaxAllowedSeats ?: 6) ->
+                copy(message = "Seat limit reached for this bus.")
+            else ->
+                copy(
+                    selected = selected + seat,
+                    discount = null,
+                    riders =
+                        riders +
+                            (seat.seat_no to
+                                (riders[seat.seat_no]
+                                    ?: Rider(
+                                        gender =
+                                            if (women && seat.restriction.isEmpty()) "F"
+                                            else seat.restriction
+                                    ))),
+                )
+        }
+    }
+
+    fun board(p: Pickup) = change { copy(pickup = p) }
+
+    fun drop(d: Drop) = change { copy(drop = d) }
+
+    fun rider(seat: Seat, r: Rider) = change { copy(riders = riders + (seat.seat_no to r)) }
+
+    fun contact(email: String = s.email, phone: String = s.phone) = change {
+        copy(email = email.trim(), phone = phone)
+    }
+
+    fun options(wallet: Boolean = s.wallet, coupon: String = s.coupon) = change {
+        copy(
+            wallet = wallet,
+            coupon = coupon,
+            discount = if (coupon == this.coupon) discount else null,
+            preferredCode = if (coupon.isBlank()) "" else preferredCode,
+        )
+    }
+
+    fun prefer(code: String) {
+        change { copy(preferredCode = code, coupon = code, discount = null) }
+        go(Page.Home)
+    }
+
+    fun applyOffer(code: String = s.coupon) {
+        options(coupon = code)
+        val snapshot = s
+        val bus = snapshot.bus ?: return
+        val fare =
+            snapshot.hold?.totalFare
+                ?: snapshot.selected.sumOf { it.total_fare.toBigDecimal() }.toDouble()
+        runTask {
+            try {
+                val result = repo.validate(code, fare, snapshot.route, bus)
+                currentCoroutineContext().ensureActive()
+                change {
+                    if (coupon == code && selected == snapshot.selected) copy(discount = result)
+                    else this
+                }
+            } catch (e: HttpException) {
+                if (e.code() !in listOf(400, 403, 404, 422)) throw e
+                change {
+                    copy(
+                        message =
+                            "Code unavailable for this fare or account. Check the offer terms or remove the code.",
+                        discount = null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun rebook(t: Trip) {
+        val origin = t.fromCityId ?: return
+        val destination = t.toCityId ?: return
+        change { copy(from = City(origin, t.fromCityName), to = City(destination, t.toCityName)) }
+        date(today())
+        go(Page.Home)
+    }
+
+    private var held: Reservation? = null
+
+    private var holdAttempt: Pair<HoldRequest, String>? = null
+
+    fun reserve() {
+        if (s.writing || s.uncertain || s.busy || (s.coupon.isNotEmpty() && s.discount == null))
+            return
+        val r = s.reservation()
+        val request = r.hold()
+        val key =
+            holdAttempt?.takeIf { it.first == request }?.second
+                ?: java.util.UUID.randomUUID().toString()
+        holdAttempt = request to key
+        runTask(true, trackOutcome = false) {
+            val h = repo.hold(r, key)
+            holdAttempt = null
+            held = r
+            change {
+                copy(hold = h, discount = discount?.takeIf { it.originalFare == h.totalFare })
+            }
+            open(Page.Review)
+        }
+    }
+
+    fun checkout() {
+        if (s.uncertain || s.writing) return
+        if (s.busy || (s.coupon.isNotEmpty() && s.discount == null)) return
+        val r = held?.copy(coupon = s.coupon) ?: return
+        val h = s.hold ?: return
+        runTask(true) {
+            val result =
+                try {
+                    repo.checkout(r, h, s.discount?.finalPayableAmount ?: h.totalFare)
+                } catch (e: HttpException) {
+                    if (r.coupon.isBlank() || e.code() !in listOf(400, 404, 409, 422)) throw e
+                    change {
+                        copy(
+                            discount = null,
+                            message =
+                                "Checkout declined. Recheck your fare and offer before continuing.",
+                        )
+                    }
+                    return@runTask
+                }
+            held = null
+            change {
+                copy(
+                    trip = result.booking,
+                    resumableId = null,
+                    preferredCode = "",
+                    coupon = "",
+                    discount = null,
+                    cached = false,
+                    hold = null,
+                    riders = emptyMap(),
+                    phone = "",
+                    email = "",
+                    selected = emptyList(),
+                    trips = emptyList(),
+                )
+            }
+            open(Page.Ticket, true)
+            if (result.booking.status in listOf("HELD", "PAYMENT_PENDING"))
+                result.paymentIntent?.let { events.send(Effect.Pay(it.sdkPayload.toString())) }
+        }
+    }
+
+    fun resumePayment() =
+        runTask(true) {
+            val p = repo.pending()?.takeIf { it.bookingId == s.trip?.id } ?: return@runTask
+            if (repo.signedIn) repo.verify(p.bookingId)
+            val latest = repo.trip(p.bookingId)
+            changeTrip(latest)
+            if (latest.status == "PAYMENT_PENDING") {
+                val order = repo.resume(p)
+                events.send(Effect.Pay(order.sdkPayload.toString()))
+            }
+        }
+
+    // Refresh only unresolved rows. Keep the cursor and scroll position on paginated history.
+    suspend fun watchHistory() =
+        withContext(Dispatchers.IO) {
+            var cursor = 0
+            while (isActive) {
+                delay(8000 + kotlin.random.Random.nextLong(2000))
+                if (s.busy) continue
+                val unresolved = s.trips.filter { it.needsUpdates }
+                if (unresolved.isEmpty()) return@withContext
+                val row = unresolved[cursor++ % unresolved.size]
+                try {
+                    val latest = repo.trip(row.id)
+                    ensureActive()
+                    change {
+                        if (busy || row !in trips) this
+                        else
+                            copy(
+                                trips =
+                                    trips
+                                        .map { if (it == row) latest else it }
+                                        .filter { filter.accepts(it) }
+                            )
+                    }
+                } catch (_: Exception) {
+                    ensureActive()
+                }
+            }
+        }
+
+    suspend fun watchTicket(initial: Trip) =
+        withContext(Dispatchers.IO) {
+            val signals = Channel<Unit>(Channel.CONFLATED)
+            val stream =
+                if (initial.awaitingOperator || initial.status == "PAYMENT_PENDING")
+                    repo.listen(initial.id, initial.status) { signals.trySend(Unit) }
+                else null
+            try {
+                var attempt = 0
+                while (isActive && s.trip == initial && (initial.needsUpdates || s.uncertain)) {
+                    val interval =
+                        when (attempt) {
+                            0 -> 800L
+                            in 1..4 -> 2500L
+                            in 5..9 -> 6000L
+                            else -> 30000L
+                        }
+                    withTimeoutOrNull(interval + kotlin.random.Random.nextLong(350)) {
+                        signals.receive()
+                    }
+                    if (s.busy || s.quote != null || s.trip?.id != initial.id) continue
+                    try {
+                        if (
+                            attempt in listOf(0, 5, 10) &&
+                                repo.signedIn &&
+                                s.trip?.status == "PAYMENT_PENDING"
+                        ) {
+                            try {
+                                repo.verify(initial.id)
+                            } catch (_: Exception) {
+                                ensureActive()
+                            }
+                        }
+                        val latest = repo.trip(initial.id)
+                        val result =
+                            if (latest.status == "CONFIRMED") {
+                                try {
+                                    repo.ticket(initial.id)
+                                } catch (_: Exception) {
+                                    ensureActive()
+                                    latest
+                                }
+                            } else latest
+                        ensureActive()
+                        if (!s.busy && s.trip == initial && s.quote == null) {
+                            changeTrip(result)
+                            if (!result.needsUpdates) change { copy(message = null) }
+                        }
+                    } catch (_: Exception) {
+                        ensureActive()
+                        if (attempt == 4 && !s.busy && s.trip == initial)
+                            change {
+                                copy(message = "Connection interrupted. Retrying booking updates…")
+                            }
+                    }
+                    attempt++
+                }
+            } finally {
+                stream?.cancel()
+                signals.close()
+            }
+        }
+
+    fun paymentResult(payment: String?, signature: String?, order: String? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            initJob.join()
+            change { copy(busy = true, writing = true, message = null) }
+            try {
+                val pending = repo.pending() ?: return@launch
+                if (order != null && order != pending.orderId) return@launch
+                val id = pending.bookingId
+                if (payment != null && signature != null) {
+                    try {
+                        repo.verify(id, payment, signature)
+                    } catch (_: Exception) {
+                        ensureActive()
+                    }
+                }
+                val latest = repo.trip(id)
+                changeTrip(latest)
+                if (latest.status == "PAYMENT_PENDING" && payment == null)
+                    change { copy(message = "Checkout interrupted. Checking your original order…") }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                change {
+                    copy(message = errorText(e, true), uncertain = true, signed = repo.signedIn)
+                }
+            } finally {
+                change { copy(busy = false, writing = false) }
+            }
+        }
+    }
+
+    suspend fun refreshBalance() =
+        withContext(Dispatchers.IO) {
+            if (!s.signed) return@withContext
+            try {
+                val value = repo.profile()["walletBalance"]?.jsonPrimitive?.contentOrNull
+                ensureActive()
+                change { if (signed) copy(balance = value) else this }
+            } catch (_: Exception) {
+                ensureActive()
+                change { copy(balance = null) }
+            }
+        }
+
+    private suspend fun loadProfile() {
+        val data = repo.profile()
+        change {
+            copy(personal = data, balance = data["walletBalance"]?.jsonPrimitive?.contentOrNull)
+        }
+    }
+
+    private fun accountWrite(block: suspend () -> Unit) {
+        if (!s.signed || s.busy) return
+        runTask(true) {
+            try {
+                block()
+                change { copy(formVersion = formVersion + 1) }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                change {
+                    copy(
+                        message =
+                            when {
+                                e is HttpException && e.code() in listOf(400, 422) ->
+                                    "Check the name, date and contact details."
+                                e is HttpException && e.code() == 401 -> "Please sign in again."
+                                else ->
+                                    "Could not verify the change. Refresh your account before retrying."
+                            }
+                    )
+                }
+            }
+        }
+    }
+
+    fun updatePersonal(data: JsonObject) = accountWrite {
+        val updated = repo.updateProfile(data)
+        change { copy(personal = updated) }
+    }
+
+    fun writePassenger(id: String?, data: JsonObject, key: String) = accountWrite {
+        val updated = repo.writePassenger(id, data, key)
+        change {
+            copy(
+                savedRiders =
+                    if (id == null) (savedRiders + updated).distinctBy { it.id }
+                    else savedRiders.map { if (it.id == id) updated else it }
+            )
+        }
+    }
+
+    fun removePassenger(id: String) = accountWrite {
+        repo.removePassenger(id)
+        change { copy(savedRiders = savedRiders.filterNot { it.id == id }) }
+    }
+
+    suspend fun fetchPdf(id: String, file: java.io.File) {
+        check(s.trip?.id == id && !s.cached)
+        repo.pdf(id, file)
+    }
+
+    fun directory() = runTask {
+        val items = repo.passengers()
+        change { copy(savedRiders = items, directoryLoaded = true) }
+    }
+
+    private val passengerKeys = java.util.concurrent.ConcurrentHashMap<Rider, String>()
+
+    fun save(r: Rider) = runTask {
+        val key = passengerKeys.getOrPut(r) { java.util.UUID.randomUUID().toString() }
+        val rider = repo.savePassenger(r.name.trim(), r.gender, r.age.toInt(), key)
+        change { copy(savedRiders = (savedRiders + rider).distinctBy { it.id }) }
+    }
+
+    fun profile() = runTask { loadProfile() }
+
+    fun send(phone: String, appHash: String? = null) = runTask {
+        val result = repo.send(phone, appHash)
+        val cooldown = result["resendCooldownSeconds"]?.jsonPrimitive?.intOrNull ?: 30
+        saved["otpPhone"] = phone
+        change {
+            copy(
+                otpPhone = phone,
+                otpCooldownSeconds = cooldown,
+                testCode =
+                    if (BuildConfig.DEBUG) result["debugOtp"]?.jsonPrimitive?.contentOrNull
+                    else null,
+            )
+        }
+    }
+
+    fun editPhone() {
+        saved.remove<String>("otpPhone")
+        change { copy(otpPhone = null, otpCooldownSeconds = 0, testCode = null, message = null) }
+    }
+
+    fun login(id: String, secret: String, otp: Boolean) = runTask {
+        repo.login(id, secret, otp)
+        saved.remove<String>("otpPhone")
+        change {
+            copy(
+                signed = true,
+                otpPhone = null,
+                otpCooldownSeconds = 0,
+                testCode = null,
+                trips = emptyList(),
+                trip = null,
+            )
+        }
+        loadProfile()
+    }
+
+    fun logout() = runTask {
+        holdAttempt = null
+        passengerKeys.clear()
+        held = null
+        try {
+            repo.logout()
+        } finally {
+            change { State(recent = recent) }
+        }
+    }
+
+    fun history(more: Boolean = false, filter: TripFilter = s.filter) = runTask {
+        if (!more) {
+            val cached = repo.cachedTrips().filter { filter.accepts(it) }
+            currentCoroutineContext().ensureActive()
+            change {
+                copy(
+                    trips = cached,
+                    filter = filter,
+                    historyCached = cached.isNotEmpty(),
+                    cursor = null,
+                )
+            }
+        }
+        val result = repo.history(if (more) s.cursor else null, filter)
+        currentCoroutineContext().ensureActive()
+        change {
+            copy(
+                trips = if (more) (trips + result.items).distinctBy { it.id } else result.items,
+                cursor = result.nextCursor,
+                historyCached = false,
+            )
+        }
+    }
+
+    private fun changeTrip(item: Trip, live: Boolean = true) {
+        val resumable =
+            if (live && item.status == "PAYMENT_PENDING") repo.pending()?.bookingId else null
+        change {
+            copy(
+                trip = item,
+                resumableId = resumable,
+                cached = !live,
+                quote = null,
+                uncertain =
+                    if (
+                        item.status in
+                            listOf(
+                                "CONFIRMED",
+                                "CANCELLED",
+                                "REFUNDED",
+                                "HOLD_EXPIRED",
+                                "BOOKING_FAILED",
+                                "PAYMENT_FAILED",
+                            )
+                    )
+                        false
+                    else uncertain,
+                trips =
+                    trips.map { if (it.id == item.id) item else it }.filter { filter.accepts(it) },
+            )
+        }
+    }
+
+    fun lookup(number: String) = runTask {
+        val result = repo.lookup(number.trim())
+        currentCoroutineContext().ensureActive()
+        changeTrip(result)
+        open(Page.Ticket)
+    }
+
+    fun details(item: Trip? = null) {
+        if (item != null) {
+            changeTrip(item, false)
+            open(Page.Ticket)
+        }
+        runTask {
+            val id = s.trip?.id ?: repo.recover() ?: return@runTask
+            if (repo.signedIn && repo.pending()?.bookingId == id) {
+                try {
+                    repo.verify(id)
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                }
+            }
+            val fresh = repo.trip(id)
+            changeTrip(fresh)
+            if (
+                fresh.status in
+                    listOf("CONFIRMED", "CANCELLED", "REFUNDED", "CANCELLATION_REQUESTED")
+            ) {
+                try {
+                    changeTrip(repo.ticket(id))
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    if (fresh.providerTicketNo == null)
+                        change {
+                            copy(message = "Ticket details are pending. Checking automatically…")
+                        }
+                }
+            }
+        }
+    }
+
+    fun quote() {
+        val id = s.trip?.id ?: return
+        runTask {
+            val q = repo.quote(id)
+            change { copy(quote = q) }
+        }
+    }
+
+    fun cancel(refundToWallet: Boolean = false) {
+        if (s.quote?.IsCancellable != true || s.uncertain) return
+        val id = s.trip?.id ?: return
+        clear()
+        runTask(true) {
+            repo.cancel(id, refundToWallet = refundToWallet)
+            changeTrip(repo.trip(id))
+        }
+    }
+}

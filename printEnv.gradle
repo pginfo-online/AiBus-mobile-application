@@ -1,0 +1,6 @@
+task printEnv {
+    doLast {
+        println "JAVA_HOME: " + System.getenv("JAVA_HOME")
+        println "java.home: " + System.getProperty("java.home")
+    }
+}

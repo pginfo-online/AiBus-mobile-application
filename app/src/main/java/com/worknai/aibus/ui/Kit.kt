@@ -1,0 +1,203 @@
+package com.worknai.aibus.ui
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.unit.*
+import com.worknai.aibus.domain.*
+import com.worknai.aibus.feature.*
+import com.worknai.aibus.ui.*
+
+val gap = 16.dp
+val curves = RoundedCornerShape(18.dp)
+val colors
+    @Composable get() = MaterialTheme.colorScheme
+val positive
+    @Composable get() = if (colors.surface.red > .5f) Color(0xff126342) else Color(0xff83dfb1)
+
+@Composable
+fun AiTheme(mode: String, content: @Composable () -> Unit) {
+    val dark = mode == "Dark" || mode == "System" && isSystemInDarkTheme()
+    MaterialTheme(
+        colorScheme =
+            if (dark)
+                darkColorScheme(
+                    primary = Color(0xffffb3b8),
+                    onPrimary = Color(0xff63001c),
+                    primaryContainer = Color(0xff661933),
+                    surface = Color(0xff201e23),
+                    background = Color(0xff131217),
+                )
+            else
+                lightColorScheme(
+                    primary = Color(0xffcf3544),
+                    primaryContainer = Color(0xffffd9d6),
+                    tertiaryContainer = Color(0xffd7ecff),
+                    onTertiaryContainer = Color(0xff13365a),
+                    onPrimaryContainer = Color(0xff701629),
+                    surface = Color.White,
+                    onSurface = Color(0xff201f21),
+                    background = Color(0xfff4f4fa),
+                    outlineVariant = Color(0xffdad9df),
+                ),
+        content = content,
+    )
+}
+
+@Composable
+fun Title(text: String) =
+    Text(text, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+
+@Composable
+fun Note(text: String) =
+    Text(text, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+
+@Composable
+fun Panel(
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    body: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(modifier.fillMaxWidth(), shape = curves, shadowElevation = 3.dp) {
+        Column(
+            Modifier.padding(if (compact) 12.dp else gap),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
+            content = body,
+        )
+    }
+}
+
+@Composable
+fun Action(text: String, enabled: Boolean = true, click: () -> Unit) {
+    Button(click, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = enabled) {
+        if (text == "Search buses") {
+            Icon(androidx.compose.material.icons.Icons.Outlined.Search, null)
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+fun Field(
+    label: String,
+    value: String,
+    type: KeyboardType = KeyboardType.Text,
+    contentType: ContentType? = null,
+    imeAction: ImeAction = ImeAction.Next,
+    onImeAction: (() -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    supportingText: String? = null,
+    isError: Boolean = false,
+    onChange: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value,
+        onChange,
+        Modifier.fillMaxWidth().semantics {
+            if (contentType != null) this.contentType = contentType
+        },
+        singleLine = true,
+        isError = isError,
+        label = { Text(label) },
+        trailingIcon = trailingIcon,
+        supportingText = supportingText?.let { msg -> { Text(msg) } },
+        shape = RoundedCornerShape(12.dp),
+        keyboardOptions = KeyboardOptions(keyboardType = type, imeAction = imeAction),
+        keyboardActions =
+            KeyboardActions(
+                onDone = { onImeAction?.invoke() },
+                onNext = { onImeAction?.invoke() },
+                onSend = { onImeAction?.invoke() },
+                onSearch = { onImeAction?.invoke() },
+            ),
+        visualTransformation =
+            if (type == KeyboardType.Password) PasswordVisualTransformation()
+            else VisualTransformation.None,
+    )
+}
+
+@Composable
+fun Loading(rows: Int = 3) {
+    val transition = rememberInfiniteTransition(label = "Shimmer")
+    val translate by
+        transition.animateFloat(
+            initialValue = -400f,
+            targetValue = 1200f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(durationMillis = 1150, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+            label = "ShimmerSweep",
+        )
+    val base = colors.outlineVariant.copy(alpha = 0.35f)
+    val highlight = colors.surfaceVariant.copy(alpha = 0.85f)
+    val brush =
+        Brush.linearGradient(
+            colors = listOf(base, highlight, base),
+            start = Offset(translate - 280f, 0f),
+            end = Offset(translate, 220f),
+        )
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        repeat(rows) {
+            Panel {
+                listOf(.82f, .52f, .68f).forEach {
+                    Box(Modifier.fillMaxWidth(it).height(18.dp).background(brush, CircleShape))
+                }
+            }
+        }
+    }
+}
+
+fun Double.rupees() = "₹" + toBigDecimal().stripTrailingZeros().toPlainString()
+
+fun String.clockTime() = substringAfter('T').substringAfter(' ').take(5)
+
+@Composable
+fun Brand(size: Dp = 50.dp) {
+    Image(
+        androidx.compose.ui.res.painterResource(com.worknai.aibus.R.drawable.aibus),
+        contentDescription = "AiBus",
+        modifier = Modifier.size(size),
+    )
+}
+
+@Composable
+fun SheetHeading(text: String, close: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        IconButton(close) {
+            Icon(androidx.compose.material.icons.Icons.Outlined.Close, "Close $text")
+        }
+    }
+}
+
+fun String.tripTime(): String =
+    runCatching {
+            java.time.LocalDateTime.parse(take(16).replace(' ', 'T'))
+                .format(
+                    java.time.format.DateTimeFormatter.ofPattern(
+                        "EEE, d MMM · HH:mm",
+                        java.util.Locale.ENGLISH,
+                    )
+                )
+        }
+        .getOrDefault(this)

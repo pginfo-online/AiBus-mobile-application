@@ -1,0 +1,8 @@
+
+com.worknai.aibus.BookingJourneyTest:.
+
+Time: 19.28
+
+OK (1 test)
+
+

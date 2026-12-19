@@ -1,0 +1,10 @@
+?limit=1  200
+?type=PERCENTAGE  200
+/  200
+/OLD10  404
+/TEST25  200
+/validate TEST25 200
+/validate RIDE10 200
+/validate OLD10 400
+/validate LONG50 400
+/validate UNKNOWN 400

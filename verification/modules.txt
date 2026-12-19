@@ -1,0 +1,9 @@
+
+com.worknai.aibus.BookingJourneyTest:....
+com.worknai.aibus.ExampleInstrumentedTest:.
+
+Time: 27.435
+
+OK (10 tests)
+
+

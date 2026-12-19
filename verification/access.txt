@@ -1,0 +1,249 @@
+{"level":40,"time":"2026-12-15T11:03:36.739Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 DELETE /api/v1/admin/cities/:id
+{"level":40,"time":"2026-12-15T11:03:36.742Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 DELETE /api/v1/admin/commissions/rules/:ruleId
+{"level":40,"time":"2026-12-15T11:03:36.743Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 DELETE /api/v1/admin/coupons/:id
+{"level":40,"time":"2026-12-15T11:03:36.744Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 DELETE /api/v1/admin/system/config/:key
+{"level":40,"time":"2026-12-15T11:03:36.745Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 DELETE /api/v1/agents/staff/:staffId
+{"level":40,"time":"2026-12-15T11:03:36.745Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 DELETE /api/v1/users/passengers/:id
+{"level":40,"time":"2026-12-15T11:03:36.746Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/agents
+{"level":40,"time":"2026-12-15T11:03:36.747Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/agents/:agentId
+{"level":40,"time":"2026-12-15T11:03:36.748Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/audit-logs
+{"level":40,"time":"2026-12-15T11:03:36.749Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/audit-logs/:id
+{"level":40,"time":"2026-12-15T11:03:36.749Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/audit-logs/export
+{"level":40,"time":"2026-12-15T11:03:36.750Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/bookings
+{"level":40,"time":"2026-12-15T11:03:36.750Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/bookings/:id
+{"level":40,"time":"2026-12-15T11:03:36.750Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/bookings/stats
+{"level":40,"time":"2026-12-15T11:03:36.751Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/cities
+{"level":40,"time":"2026-12-15T11:03:36.751Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/cities/:id
+{"level":40,"time":"2026-12-15T11:03:36.752Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/commissions/rules
+{"level":40,"time":"2026-12-15T11:03:36.752Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/coupons
+{"level":40,"time":"2026-12-15T11:03:36.752Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/coupons/:id
+{"level":40,"time":"2026-12-15T11:03:36.753Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/coupons/:id/usage
+{"level":40,"time":"2026-12-15T11:03:36.753Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/dashboard/bookings
+{"level":40,"time":"2026-12-15T11:03:36.753Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/dashboard/overview
+{"level":40,"time":"2026-12-15T11:03:36.754Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/dashboard/revenue
+{"level":40,"time":"2026-12-15T11:03:36.754Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/dashboard/system
+{"level":40,"time":"2026-12-15T11:03:36.754Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/dashboard/users
+{"level":40,"time":"2026-12-15T11:03:36.754Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/ledger/entries
+{"level":40,"time":"2026-12-15T11:03:36.755Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/ledger/reconciliation
+{"level":40,"time":"2026-12-15T11:03:36.755Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/notifications
+{"level":40,"time":"2026-12-15T11:03:36.755Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/notifications/:id
+{"level":40,"time":"2026-12-15T11:03:36.756Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/notifications/templates
+{"level":40,"time":"2026-12-15T11:03:36.756Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/operators
+{"level":40,"time":"2026-12-15T11:03:36.756Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/operators/:id
+{"level":40,"time":"2026-12-15T11:03:36.757Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/operators/:id/bookings
+{"level":40,"time":"2026-12-15T11:03:36.757Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/payment-gateways
+{"level":40,"time":"2026-12-15T11:03:36.757Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/payment-gateways/metrics
+{"level":40,"time":"2026-12-15T11:03:36.758Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/payments
+{"level":40,"time":"2026-12-15T11:03:36.758Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/payments/:id
+{"level":40,"time":"2026-12-15T11:03:36.758Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/payments/stats
+{"level":40,"time":"2026-12-15T11:03:36.759Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/providers
+{"level":40,"time":"2026-12-15T11:03:36.759Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/providers/:name/balance
+{"level":40,"time":"2026-12-15T11:03:36.759Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/providers/:name/health
+{"level":40,"time":"2026-12-15T11:03:36.760Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/providers/transactions
+{"level":40,"time":"2026-12-15T11:03:36.760Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/providers/transactions/:id
+{"level":40,"time":"2026-12-15T11:03:36.760Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/refunds
+{"level":40,"time":"2026-12-15T11:03:36.761Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/refunds/:id
+{"level":40,"time":"2026-12-15T11:03:36.761Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/refunds/stats
+{"level":40,"time":"2026-12-15T11:03:36.761Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/reports/bookings
+{"level":40,"time":"2026-12-15T11:03:36.762Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/reports/cancellations
+{"level":40,"time":"2026-12-15T11:03:36.762Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/reports/payments
+{"level":40,"time":"2026-12-15T11:03:36.762Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/reports/revenue
+{"level":40,"time":"2026-12-15T11:03:36.763Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/reports/users
+{"level":40,"time":"2026-12-15T11:03:36.764Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/support/tickets
+{"level":40,"time":"2026-12-15T11:03:36.764Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/support/tickets/:id
+{"level":40,"time":"2026-12-15T11:03:36.765Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/system/config
+{"level":40,"time":"2026-12-15T11:03:36.765Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/system/config/:key
+{"level":40,"time":"2026-12-15T11:03:36.765Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/system/feature-flags
+{"level":40,"time":"2026-12-15T11:03:36.765Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/system/health
+{"level":40,"time":"2026-12-15T11:03:36.766Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/users
+{"level":40,"time":"2026-12-15T11:03:36.766Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/users/:id
+{"level":40,"time":"2026-12-15T11:03:36.766Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/users/:id/bookings
+{"level":40,"time":"2026-12-15T11:03:36.767Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/users/:id/payments
+{"level":40,"time":"2026-12-15T11:03:36.767Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/admin/users/:id/wallet
+{"level":40,"time":"2026-12-15T11:03:36.767Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/agents/bank-accounts
+{"level":40,"time":"2026-12-15T11:03:36.768Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/agents/kyc/status
+{"level":40,"time":"2026-12-15T11:03:36.768Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/agents/profile
+{"level":40,"time":"2026-12-15T11:03:36.768Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/agents/reports/bookings
+{"level":40,"time":"2026-12-15T11:03:36.768Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/agents/reports/commissions
+{"level":40,"time":"2026-12-15T11:03:36.769Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/agents/reports/export
+{"level":40,"time":"2026-12-15T11:03:36.769Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/agents/staff
+{"level":40,"time":"2026-12-15T11:03:36.769Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/agents/wallet
+{"level":40,"time":"2026-12-15T11:03:36.770Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/agents/wallet/statement
+{"level":40,"time":"2026-12-15T11:03:36.770Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/users/passengers
+{"level":40,"time":"2026-12-15T11:03:36.770Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/users/profile
+{"level":40,"time":"2026-12-15T11:03:36.771Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 GET /api/v1/users/wallet
+{"level":40,"time":"2026-12-15T11:03:36.771Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 PATCH /api/v1/admin/agents/:agentId/credit-limit
+{"level":40,"time":"2026-12-15T11:03:36.772Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 PATCH /api/v1/admin/bookings/:id/status
+{"level":40,"time":"2026-12-15T11:03:36.772Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 PATCH /api/v1/admin/cities/:id
+{"level":40,"time":"2026-12-15T11:03:36.772Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 PATCH /api/v1/admin/commissions/rules/:ruleId
+{"level":40,"time":"2026-12-15T11:03:36.772Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 PATCH /api/v1/admin/coupons/:id
+{"level":40,"time":"2026-12-15T11:03:36.773Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 PATCH /api/v1/admin/operators/:id
+{"level":40,"time":"2026-12-15T11:03:36.773Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 PATCH /api/v1/admin/payment-gateways/:gateway
+{"level":40,"time":"2026-12-15T11:03:36.773Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 PATCH /api/v1/admin/support/tickets/:id
+{"level":40,"time":"2026-12-15T11:03:36.774Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 PATCH /api/v1/admin/system/config/:key
+{"level":40,"time":"2026-12-15T11:03:36.774Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 PATCH /api/v1/admin/system/feature-flags/:key
+{"level":40,"time":"2026-12-15T11:03:36.774Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 PATCH /api/v1/admin/users/:id
+{"level":40,"time":"2026-12-15T11:03:36.774Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 PATCH /api/v1/agents/staff/:staffId/role
+{"level":40,"time":"2026-12-15T11:03:36.775Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 PATCH /api/v1/users/passengers/:id
+{"level":40,"time":"2026-12-15T11:03:36.775Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 PATCH /api/v1/users/profile
+{"level":40,"time":"2026-12-15T11:03:36.775Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/agents/:agentId/kyc-review
+{"level":40,"time":"2026-12-15T11:03:36.776Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/agents/:agentId/reactivate
+{"level":40,"time":"2026-12-15T11:03:36.776Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/agents/:agentId/suspend
+{"level":40,"time":"2026-12-15T11:03:36.776Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/bookings/:id/cancel
+{"level":40,"time":"2026-12-15T11:03:36.776Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/bookings/:id/reconcile
+{"level":40,"time":"2026-12-15T11:03:36.777Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/cities
+{"level":40,"time":"2026-12-15T11:03:36.777Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/cities/sync
+{"level":40,"time":"2026-12-15T11:03:36.777Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/commissions/rules
+{"level":40,"time":"2026-12-15T11:03:36.778Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/commissions/rules/:ruleId/toggle
+{"level":40,"time":"2026-12-15T11:03:36.778Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/coupons
+{"level":40,"time":"2026-12-15T11:03:36.778Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/ledger/adjustments
+{"level":40,"time":"2026-12-15T11:03:36.779Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/notifications/:id/retry
+{"level":40,"time":"2026-12-15T11:03:36.779Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/notifications/broadcast
+{"level":40,"time":"2026-12-15T11:03:36.779Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/operators
+{"level":40,"time":"2026-12-15T11:03:36.779Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/operators/:id/activate
+{"level":40,"time":"2026-12-15T11:03:36.780Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/operators/:id/suspend
+{"level":40,"time":"2026-12-15T11:03:36.780Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/payment-gateways/:gateway/toggle
+{"level":40,"time":"2026-12-15T11:03:36.780Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/payments/:id/reconcile
+{"level":40,"time":"2026-12-15T11:03:36.780Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/refunds/:id/process
+{"level":40,"time":"2026-12-15T11:03:36.781Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/refunds/:id/retry
+{"level":40,"time":"2026-12-15T11:03:36.781Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/support/tickets
+{"level":40,"time":"2026-12-15T11:03:36.781Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/support/tickets/:id/reply
+{"level":40,"time":"2026-12-15T11:03:36.781Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/system/config
+{"level":40,"time":"2026-12-15T11:03:36.782Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/system/feature-flags
+{"level":40,"time":"2026-12-15T11:03:36.782Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/users/:id/activate
+{"level":40,"time":"2026-12-15T11:03:36.782Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/admin/users/:id/suspend
+{"level":40,"time":"2026-12-15T11:03:36.782Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/agents/bank-accounts
+{"level":40,"time":"2026-12-15T11:03:36.783Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/agents/kyc/documents
+{"level":40,"time":"2026-12-15T11:03:36.783Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/agents/staff/invite
+{"level":40,"time":"2026-12-15T11:03:36.783Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/agents/wallet/topup
+{"level":40,"time":"2026-12-15T11:03:36.783Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/agents/wallet/topup/:merchantTxnId/confirm
+{"level":40,"time":"2026-12-15T11:03:36.784Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/agents/wallet/topup/confirm
+{"level":40,"time":"2026-12-15T11:03:36.784Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/users/passengers
+{"level":40,"time":"2026-12-15T11:03:36.784Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/users/wallet/topup/intent
+{"level":40,"time":"2026-12-15T11:03:36.784Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 POST /api/v1/users/wallet/topup/verify
+{"level":40,"time":"2026-12-15T11:03:36.785Z","service":"aibus-backend","env":"test","name":"aibus-backend","requestId":"unknown","errorCode":"AUTH_INVALID","statusCode":401,"message":"Missing or invalid authorization header","metadata":{},"msg":"AuthenticationError: Missing or invalid authorization header"}
+401 PUT /api/v1/agents/profile
+124 protected routes returned 401

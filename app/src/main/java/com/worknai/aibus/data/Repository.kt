@@ -1,0 +1,524 @@
+package com.worknai.aibus.data
+
+import com.worknai.aibus.BuildConfig
+import com.worknai.aibus.domain.*
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import javax.inject.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.*
+import kotlinx.serialization.json.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import retrofit2.HttpException
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+
+@Singleton
+class Repository @Inject constructor(private val storage: Storage) {
+    val theme = storage.theme
+
+    suspend fun theme(mode: String) = storage.setTheme(mode)
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = false
+        coerceInputValues = true
+    }
+    @Volatile private var tokens: Tokens? = null
+    val signedIn
+        get() = tokens != null
+
+    private val mutex = Mutex()
+    private val refreshLock = Any()
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .connectionPool(okhttp3.ConnectionPool(5, 3, TimeUnit.SECONDS))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(35, TimeUnit.SECONDS)
+            .writeTimeout(35, TimeUnit.SECONDS)
+            .callTimeout(45, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val builder = req.newBuilder().header("X-Request-ID", UUID.randomUUID().toString())
+                if (!req.url.encodedPath.contains("/auth/"))
+                    tokens?.let { builder.header("Authorization", "Bearer " + it.accessToken) }
+                chain.proceed(builder.build())
+            }
+            .authenticator { _, response ->
+                val path = response.request.url.encodedPath
+                if (path.contains("/auth/")) return@authenticator null
+                val priorCount = generateSequence(response) { it.priorResponse }.count()
+                if (priorCount >= 2) return@authenticator null
+                val sentAuth = response.request.header("Authorization")
+                synchronized(refreshLock) {
+                    val current = tokens ?: return@authenticator null
+                    val currentHeader = "Bearer ${current.accessToken}"
+                    if (sentAuth != null && sentAuth != currentHeader) {
+                        return@authenticator response.request
+                            .newBuilder()
+                            .header("Authorization", currentHeader)
+                            .build()
+                    }
+                    val refreshed: Tokens =
+                        runCatching {
+                                runBlocking {
+                                    api.refresh(mapOf("refreshToken" to current.refreshToken))
+                                        .value()
+                                }
+                            }
+                            .onFailure { err ->
+                                if (err is HttpException && err.code() in listOf(401, 403)) {
+                                    session(null)
+                                }
+                            }
+                            .getOrNull() ?: return@authenticator null
+                    session(refreshed)
+                    response.request
+                        .newBuilder()
+                        .header("Authorization", "Bearer ${refreshed.accessToken}")
+                        .build()
+                }
+            }
+            .build()
+    }
+    private val api: Api by lazy {
+        Retrofit.Builder()
+            .baseUrl(BuildConfig.API)
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(Api::class.java)
+    }
+
+    // Events are wake-ups only. Fetch the authorized booking before updating the UI.
+    fun listen(id: String, status: String, wake: () -> Unit): okhttp3.Call {
+        val request =
+            okhttp3.Request.Builder()
+                .url(BuildConfig.API + "bookings/$id/events")
+                .header("Accept", "text/event-stream")
+                .build()
+        val call = client.newCall(request)
+        call.timeout().timeout(310, TimeUnit.SECONDS)
+        call.enqueue(
+            object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) = Unit
+
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    try {
+                        response.use {
+                            if (!it.isSuccessful) return
+                            val source = it.body?.source() ?: return
+                            while (!call.isCanceled()) {
+                                val line = source.readUtf8Line() ?: break
+                                if (!line.startsWith("data:")) continue
+                                val event =
+                                    runCatching {
+                                            json
+                                                .parseToJsonElement(line.removePrefix("data:"))
+                                                .jsonObject
+                                        }
+                                        .getOrNull() ?: continue
+                                if (
+                                    event["bookingId"]?.jsonPrimitive?.content == id &&
+                                        event["status"]?.jsonPrimitive?.content != status
+                                )
+                                    wake()
+                            }
+                        }
+                    } catch (_: java.io.IOException) {
+                        // Backgrounding, proxy timeout or disconnect. Timed reads remain active.
+                    }
+                }
+            }
+        )
+        return call
+    }
+
+    suspend fun init() {
+        storage.cleanTickets()
+        tokens =
+            storage.read("tokens")?.let { raw ->
+                runCatching { json.decodeFromString<Tokens>(raw) }.getOrNull()
+            }
+        if (!signedIn) {
+            // Upgrade guest checkouts written before account and guest keys were separated.
+            for ((legacy, scoped) in listOf("checkoutHold" to holdKey, "pending" to pendingKey)) {
+                storage.read(legacy)?.let { value ->
+                    if (storage.read(scoped) == null) storage.write(scoped, value)
+                    storage.write(legacy, null)
+                }
+            }
+        }
+    }
+
+    private fun session(t: Tokens?) {
+        if (t == null) {
+            storage.write("accountTrips", null)
+            storage.write("pending", null)
+            storage.write("checkoutHold", null)
+            storage.cleanTickets(all = true)
+        }
+        storage.write("tokens", t?.let { json.encodeToString(it) })
+        tokens = t
+    }
+
+    // GET only. Never replay a hold, checkout, verification or cancellation.
+    private suspend fun <T> read(request: suspend () -> T): T {
+        try {
+            return authenticatedRead(request)
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (
+                error !is java.io.IOException &&
+                    !(error is HttpException && error.code() in 502..504)
+            )
+                throw error
+            if (error is javax.net.ssl.SSLException) throw error
+            delay(kotlin.random.Random.nextLong(250, 600))
+            return authenticatedRead(request)
+        }
+    }
+
+    private suspend fun <T> authenticatedRead(request: suspend () -> T): T {
+        val before = tokens
+        try {
+            return request()
+        } catch (e: HttpException) {
+            if (e.code() != 401 || before == null) throw e
+            mutex.withLock {
+                if (before == tokens)
+                    try {
+                        session(api.refresh(mapOf("refreshToken" to before.refreshToken)).value())
+                    } catch (error: HttpException) {
+                        if (error.code() in listOf(401, 403)) session(null)
+                        throw error
+                    }
+            }
+            return request()
+        }
+    }
+
+    suspend fun send(phone: String, appHash: String? = null): JsonObject {
+        val body = buildMap {
+            put("phone", phone)
+            if (!appHash.isNullOrBlank()) put("appHash", appHash)
+        }
+        return api.send(body).value()
+    }
+
+    suspend fun login(id: String, secret: String, otp: Boolean) {
+        val result =
+            if (otp) api.login(mapOf("phone" to id, "otp" to secret))
+            else api.password(mapOf("email" to id, "password" to secret))
+        storage.write("accountTrips", null)
+        session(result.value().tokens)
+    }
+
+    suspend fun logout() {
+        try {
+            tokens?.let { api.logout(mapOf("refreshToken" to it.refreshToken)) }
+        } finally {
+            session(null)
+            storage.write("accountTrips", null)
+        }
+    }
+
+    suspend fun offers(page: Int = 1, type: String? = null) = read { api.offers(page, type) }
+
+    suspend fun offer(code: String) = read { api.offer(code).value() }
+
+    suspend fun validate(code: String, fare: Double, route: Route, bus: Bus): Discount {
+        val body = buildJsonObject {
+            put("code", code)
+            put("totalFare", fare)
+            put("operatorName", bus.CompanyName)
+            put("busId", bus.RouteBusId)
+            put("fromCityId", route.from.providerCityId)
+            put("toCityId", route.to.providerCityId)
+        }
+        return api.validate(body).value().also {
+            check(it.valid && it.coupon.code == code && it.originalFare == fare)
+        }
+    }
+
+    suspend fun updateProfile(data: JsonObject) = api.updateProfile(data).value()
+
+    suspend fun writePassenger(id: String?, body: JsonObject, key: String) =
+        if (id == null) api.savePassenger(key, body).value()
+        else api.editPassenger(id, body).value()
+
+    suspend fun removePassenger(id: String) {
+        check(api.removePassenger(id).value()["id"]?.jsonPrimitive?.content == id)
+    }
+
+    suspend fun lookup(number: String): Trip {
+        check(signedIn)
+        val issued = read { api.byNumber(number).value() }
+        check(issued.bookingId == issued.booking.id)
+        return issued.booking.copy(
+            providerTicketNo = issued.ticketNumber,
+            providerPnrNo = issued.pnrNumber,
+        )
+    }
+
+    suspend fun ticket(id: String): Trip {
+        val issued = read { api.ticket(id).value() }
+        check(issued.bookingId == id && issued.booking.id == id)
+        return issued.booking.copy(
+            providerTicketNo = issued.ticketNumber,
+            providerPnrNo = issued.pnrNumber,
+        )
+    }
+
+    suspend fun pdf(id: String, target: java.io.File) =
+        withContext(Dispatchers.IO) {
+            read { api.pdf(id) }
+                .use { body ->
+                    require(body.contentType()?.subtype == "pdf")
+                    body.byteStream().use { input ->
+                        val header = ByteArray(5)
+                        java.io.DataInputStream(input).readFully(header)
+                        require(header.decodeToString() == "%PDF-")
+                        target.outputStream().use { out ->
+                            out.write(header)
+                            val block = ByteArray(16384)
+                            var count = 5
+                            while (true) {
+                                ensureActive()
+                                val n = input.read(block)
+                                if (n < 0) break
+                                count += n
+                                require(count <= 12 * 1024 * 1024)
+                                out.write(block, 0, n)
+                            }
+                            check(
+                                body.contentLength() < 0 || body.contentLength() == count.toLong()
+                            )
+                        }
+                    }
+                }
+        }
+
+    suspend fun passengers() = read { api.passengers().value() }
+
+    suspend fun savePassenger(name: String, gender: String, age: Int, key: String) =
+        api.savePassenger(
+                key,
+                buildJsonObject {
+                    put("name", name)
+                    put("age", age)
+                    put("gender", gender)
+                },
+            )
+            .value()
+
+    suspend fun profile() = read { api.profile().value() }
+
+    suspend fun cities(q: String) = read { api.cities(q).value().distinctBy { it.providerCityId } }
+
+    private fun Route.query() =
+        mapOf(
+            "fromCityId" to from.providerCityId.toString(),
+            "toCityId" to to.providerCityId.toString(),
+            "journeyDate" to date,
+        )
+
+    suspend fun recent() =
+        storage.routes.recent().mapNotNull {
+            runCatching { json.decodeFromString<Route>(it.route) }.getOrNull()
+        }
+
+    suspend fun search(route: Route): List<Bus> {
+        val list = read { api.search(route.query()).value().results }
+        storage.routes.save(
+            Recent(
+                "${route.from.providerCityId}/${route.to.providerCityId}",
+                json.encodeToString(route),
+                System.currentTimeMillis(),
+            )
+        )
+        storage.routes.trim()
+        return list.distinctBy { it.RouteBusId to it.TripId }
+    }
+
+    suspend fun chart(route: Route, bus: Bus) = read {
+        api.chart(bus.RouteBusId, route.query()).value()
+    }
+
+    suspend fun hold(r: Reservation, key: String = UUID.randomUUID().toString()): Hold =
+        api.hold(key, r.hold()).value()
+
+    private fun guestIds() =
+        storage
+            .read("guest")
+            ?.let { raw -> runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull() }
+            .orEmpty()
+
+    private val pendingKey
+        get() = if (signedIn) "pending" else "guestPending"
+
+    private val holdKey
+        get() = if (signedIn) "checkoutHold" else "guestCheckoutHold"
+
+    suspend fun checkout(
+        r: Reservation,
+        h: Hold,
+        expectedPayable: Double,
+        key: String = UUID.randomUUID().toString(),
+    ): Session {
+        storage.write(holdKey, h.id)
+        val result =
+            try {
+                api.checkout(key, r.checkout(h, expectedPayable)).value()
+            } catch (e: HttpException) {
+                if (e.code() in 400..499 && e.code() != 408) storage.write(holdKey, null)
+                throw e
+            }
+        if (!signedIn)
+            storage.write(
+                "guest",
+                json.encodeToString((listOf(result.booking.id) + guestIds()).distinct()),
+            )
+        result.paymentIntent?.let {
+            check(it.sdkPayload["order_id"]?.jsonPrimitive?.content == it.gatewayOrderId)
+            storage.write(
+                pendingKey,
+                json.encodeToString(Pending(result.booking.id, it.merchantTxnId, it.gatewayOrderId)),
+            )
+        }
+        storage.write(holdKey, null)
+        return result
+    }
+
+    fun hasUnresolvedCheckout() = storage.read(holdKey) != null || pending() != null
+
+    suspend fun recover(): String? {
+        val hold = storage.read(holdKey) ?: return pending()?.bookingId
+        val data = read { api.held(hold).value() }
+        val id = data["bookingId"]?.jsonPrimitive?.contentOrNull
+        if (id != null && !signedIn)
+            storage.write("guest", json.encodeToString((listOf(id) + guestIds()).distinct()))
+        if (id == null && data["status"]?.jsonPrimitive?.content in listOf("EXPIRED", "RELEASED"))
+            storage.write(holdKey, null)
+        if (id != null) {
+            // Preserve the hold across network loss until a booking read has succeeded.
+            trip(id)
+            storage.write(holdKey, null)
+        }
+        return id
+    }
+
+    fun pending() =
+        storage.read(pendingKey)?.let { raw ->
+            runCatching { json.decodeFromString<Pending>(raw) }.getOrNull()
+        }
+
+    suspend fun resume(p: Pending): Payment {
+        check(p == pending())
+        val intent = api.resume(Verification(p.bookingId, p.merchantTxnId, p.orderId)).value()
+        check(
+            intent.merchantTxnId == p.merchantTxnId &&
+                intent.gatewayOrderId == p.orderId &&
+                intent.sdkPayload["order_id"]?.jsonPrimitive?.content == p.orderId
+        )
+        return intent
+    }
+
+    suspend fun verify(
+        id: String,
+        payment: String? = null,
+        signature: String? = null,
+        key: String = UUID.randomUUID().toString(),
+    ) {
+        val p = pending()?.takeIf { it.bookingId == id } ?: return
+        api.verify(key, Verification(id, p.merchantTxnId, p.orderId, payment, signature)).value()
+    }
+
+    suspend fun trip(id: String): Trip {
+        val trip = read { api.trip(id).value() }
+        currentCoroutineContext().ensureActive()
+        check(trip.id == id)
+        // If checkout returned after process death, recover only the exact server order.
+        if (trip.status == "PAYMENT_PENDING" && pending() == null) {
+            val order =
+                trip.payments.singleOrNull { it.gateway == "RAZORPAY" && it.status == "PENDING" }
+            if (
+                order != null &&
+                    !order.gatewayOrderId.isNullOrBlank() &&
+                    order.merchantTxnId.isNotBlank()
+            ) {
+                storage.write(
+                    pendingKey,
+                    json.encodeToString(Pending(id, order.merchantTxnId, order.gatewayOrderId)),
+                )
+            }
+        }
+        if (
+            trip.status in
+                listOf(
+                    "CONFIRMED",
+                    "CANCELLED",
+                    "REFUNDED",
+                    "BOOKING_FAILED",
+                    "PAYMENT_FAILED",
+                    "HOLD_EXPIRED",
+                ) && pending()?.bookingId == id
+        )
+            storage.write(pendingKey, null)
+        cache(listOf(trip) + cachedTrips())
+        return trip
+    }
+
+    private val tripKey
+        get() = if (signedIn) "accountTrips" else "guestTrips"
+
+    fun cachedTrips() =
+        storage
+            .read(tripKey)
+            ?.let { raw -> runCatching { json.decodeFromString<List<Trip>>(raw) }.getOrNull() }
+            .orEmpty()
+
+    private fun cache(items: List<Trip>) {
+        storage.write(
+            tripKey,
+            json.encodeToString(
+                items.distinctBy { it.id }.take(30).map { it.copy(payments = emptyList()) }
+            ),
+        )
+    }
+
+    suspend fun history(cursor: String?, filter: TripFilter): History {
+        val result = fetchHistory(cursor, filter)
+        currentCoroutineContext().ensureActive()
+        // A complete snapshot replaces only its own section. A page cannot prove absence.
+        val previous = cachedTrips()
+        val retained =
+            if (cursor == null && result.nextCursor == null)
+                previous.filterNot { filter.accepts(it) }
+            else previous
+        cache(result.items + retained)
+        return result
+    }
+
+    private suspend fun fetchHistory(cursor: String?, filter: TripFilter): History {
+        if (signedIn) return read { api.history(cursor, filter.query).value() }
+        val ids = guestIds().drop(cursor?.toIntOrNull() ?: 0)
+        val next = (cursor?.toIntOrNull() ?: 0) + 10
+        return History(
+            ids.take(10).map { trip(it) }.filter { filter.accepts(it) },
+            if (ids.size > 10) next.toString() else null,
+        )
+    }
+
+    suspend fun quote(id: String) = read { api.quote(id).value() }
+
+    suspend fun cancel(
+        id: String,
+        refundToWallet: Boolean = false,
+        key: String = UUID.randomUUID().toString(),
+    ) = api.cancel(id, key, buildJsonObject { put("refundToWallet", refundToWallet) }).value()
+}

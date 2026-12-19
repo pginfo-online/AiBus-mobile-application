@@ -1,0 +1,9 @@
+    booking     | gateway  | payment  |  fare  | discount | refund | refund_status | ticket_issued 
+----------------+----------+----------+--------+----------+--------+---------------+---------------
+ CANCELLED      | WALLET   | REFUNDED | 210.00 |     0.00 | 210.00 | COMPLETED     | t
+ CANCELLED      | WALLET   | REFUNDED | 185.00 |    25.00 | 185.00 | COMPLETED     | t
+ CANCELLED      | RAZORPAY | REFUNDED | 210.00 |     0.00 | 210.00 | COMPLETED     | t
+ PAYMENT_FAILED | RAZORPAY | FAILED   | 210.00 |     0.00 |        |               | f
+ CANCELLED      | WALLET   | REFUNDED | 185.00 |    25.00 | 185.00 | COMPLETED     | t
+(5 rows)
+

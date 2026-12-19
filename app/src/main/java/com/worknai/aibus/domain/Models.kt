@@ -1,0 +1,341 @@
+package com.worknai.aibus.domain
+
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.*
+
+fun today(): LocalDate = LocalDate.now(ZoneId.of("Asia/Kolkata"))
+
+@Serializable data class City(val providerCityId: Int, val name: String, val State: String = "")
+
+@Serializable
+data class Route(val from: City, val to: City, val date: String) {
+    val title
+        get() = "${from.name} → ${to.name}"
+}
+
+@Serializable
+data class Bus(
+    val RouteBusId: Int,
+    val CompanyName: String,
+    val BusTypeName: String,
+    val TripId: String,
+    val DepartureTime: String,
+    val ArrivalTime: String,
+    val Duration: String = "",
+    val AvailableSeats: Int,
+    val TotalFare: Double,
+    val IsGPS: Boolean = false,
+    val IsPremium: Boolean = false,
+    val NonRefundable: Boolean = false,
+    val MTicket: Boolean = false,
+    val BoardingPoints: List<Pickup> = emptyList(),
+    val DroppingPoints: List<Drop> = emptyList(),
+    val IsAC: Boolean = false,
+    val IsSleeper: Boolean = false,
+    val IsBookingOpen: Boolean = true,
+)
+
+@Serializable data class Results(val results: List<Bus>)
+
+@Serializable
+data class Seat(
+    val seat_no: String,
+    val seat_type: Int,
+    val seat_status: Int,
+    val row: Int,
+    val column: Int,
+    val deck: Int,
+    val width: Int = 1,
+    val length: Int = 1,
+    val total_fare: Double = 0.0,
+    val base_fare: Double = 0.0,
+) {
+    val restriction
+        get() =
+            when (seat_status) {
+                2 -> "M"
+                3 -> "F"
+                else -> ""
+            }
+
+    val available
+        get() = seat_status in 1..3 && total_fare > 0
+}
+
+@Serializable
+data class Pickup(val PickupCode: String, val PickupName: String, val PickupTime: String)
+
+@Serializable
+data class Drop(val DropoffCode: String, val DropoffName: String, val DropoffTime: String)
+
+@Serializable
+data class Chart(
+    val Layout: List<Seat>,
+    val BoardingPoints: List<Pickup>,
+    val DroppingPoints: List<Drop>,
+    val MaxAllowedSeats: Int = 6,
+    val CancellationPolicy: JsonElement? = null,
+)
+
+@Serializable
+data class Passenger(
+    val seatNo: String,
+    val seatTypeId: Int,
+    val fare: Double,
+    val name: String,
+    val age: Int,
+    val gender: String,
+    val isAcSeat: Boolean,
+)
+
+@Serializable
+data class Contact(
+    val customerName: String,
+    val email: String,
+    val phone: String,
+    val mobile: String = phone,
+)
+
+@Serializable
+data class HoldRequest(
+    val fromCityId: Int,
+    val toCityId: Int,
+    val journeyDate: String,
+    val busId: Int,
+    val pickupId: String,
+    val dropoffId: String,
+    val contactInfo: Contact,
+    val passengers: List<Passenger>,
+)
+
+@Serializable data class Hold(val id: String, val totalFare: Double, val expiresAt: String)
+
+@Serializable
+data class Reservation(
+    val route: Route,
+    val bus: Bus,
+    val pickup: Pickup,
+    val drop: Drop,
+    val seats: List<Seat>,
+    val contact: Contact,
+    val passengers: List<Passenger>,
+    val useWallet: Boolean,
+    val coupon: String,
+) {
+    fun hold() =
+        HoldRequest(
+            route.from.providerCityId,
+            route.to.providerCityId,
+            route.date,
+            bus.RouteBusId,
+            pickup.PickupCode,
+            drop.DropoffCode,
+            contact,
+            passengers,
+        )
+
+    fun checkout(h: Hold, expectedPayable: Double = h.totalFare) = buildJsonObject {
+        put("expectedPayable", expectedPayable)
+        put("holdId", h.id)
+        put("fromCityId", route.from.providerCityId)
+        put("toCityId", route.to.providerCityId)
+        put("fromCityName", route.from.name)
+        put("toCityName", route.to.name)
+        put("journeyDate", route.date)
+        put("busId", bus.RouteBusId)
+        put("tripId", bus.TripId)
+        put("operatorName", bus.CompanyName)
+        put("busType", bus.BusTypeName)
+        put("pickupCode", pickup.PickupCode)
+        put("pickupLocation", pickup.PickupName)
+        put("pickupTime", pickup.PickupTime)
+        put("dropoffCode", drop.DropoffCode)
+        put("dropoffLocation", drop.DropoffName)
+        put("dropoffTime", drop.DropoffTime)
+        put("totalFare", h.totalFare)
+        put("baseFare", seats.sumOf { it.base_fare })
+        put("contactName", contact.customerName)
+        put("contactEmail", contact.email)
+        put("contactPhone", contact.phone)
+        put("passengers", Json.encodeToJsonElement(passengers))
+        put("useWallet", useWallet)
+        if (coupon.isNotBlank()) put("couponCode", coupon)
+        put("gateway", "RAZORPAY")
+    }
+}
+
+@Serializable data class Tokens(val accessToken: String, val refreshToken: String)
+
+@Serializable data class Login(val tokens: Tokens)
+
+@Serializable
+data class Refund(val status: String, val amount: JsonPrimitive, val destination: String? = null)
+
+@Serializable data class BookedSeat(val seatNo: String)
+
+@Serializable
+data class OrderSummary(
+    val gateway: String,
+    val status: String,
+    val merchantTxnId: String = "",
+    val gatewayOrderId: String? = null,
+)
+
+@Serializable
+data class Trip(
+    val id: String,
+    val bookingNumber: String,
+    val status: String,
+    val fromCityName: String,
+    val toCityName: String,
+    val journeyDate: String,
+    val operatorName: String,
+    val totalFare: JsonPrimitive,
+    val providerPnrNo: String? = null,
+    val providerTicketNo: String? = null,
+    val pickupLocation: String,
+    val dropoffLocation: String,
+    val pickupTime: String,
+    val dropoffTime: String,
+    val seats: List<BookedSeat> = emptyList(),
+    val fromCityId: Int? = null,
+    val toCityId: Int? = null,
+    val cancelledAt: String? = null,
+    val discountAmount: JsonPrimitive? = null,
+    val passengers: List<ManifestRider> = emptyList(),
+    val busType: String = "",
+    val refunds: List<Refund> = emptyList(),
+    val payments: List<OrderSummary> = emptyList(),
+) {
+    val title
+        get() = "$fromCityName → $toCityName"
+}
+
+@Serializable data class History(val items: List<Trip>, val nextCursor: String? = null)
+
+@Serializable
+data class Payment(
+    val merchantTxnId: String,
+    val gatewayOrderId: String,
+    val sdkPayload: JsonObject,
+)
+
+@Serializable data class Session(val booking: Trip, val paymentIntent: Payment? = null)
+
+@Serializable
+data class Quote(
+    val IsCancellable: Boolean,
+    val RefundAmount: Double,
+    val CancellationCharge: Double = 0.0,
+)
+
+@Serializable
+data class Pending(val bookingId: String, val merchantTxnId: String, val orderId: String)
+
+@Serializable
+data class Verification(
+    val bookingId: String,
+    val merchantTxnId: String,
+    val gatewayOrderId: String,
+    val gatewayPaymentId: String? = null,
+    val gatewaySignature: String? = null,
+)
+
+@Serializable
+data class Offer(
+    val code: String,
+    val title: String,
+    val formattedExpiry: String = "",
+    val subtitle: String,
+    val discountBadge: String,
+    val type: String,
+    val termsAndConditions: List<String>,
+)
+
+@Serializable
+data class Discount(
+    val valid: Boolean,
+    val coupon: Offer,
+    val originalFare: Double,
+    val discountAmount: Double,
+    val finalPayableAmount: Double,
+)
+
+@Serializable data class OfferPage(val data: List<Offer>, val meta: PageMeta)
+
+@Serializable data class PageMeta(val pagination: Pagination)
+
+@Serializable data class Pagination(val hasNextPage: Boolean)
+
+enum class TripFilter(val label: String, val query: String?) {
+    All("All", null),
+    Upcoming("Upcoming", "UPCOMING"),
+    Past("Past", "PAST_TRIPS"),
+    Cancelled("Cancelled", "CANCELLED");
+
+    fun accepts(t: Trip, day: LocalDate = today()): Boolean {
+        if (this == All) return true
+        if (t.cancelledAt != null || t.status == "CANCELLED") return this == Cancelled
+        val upcoming = t.journeyDate.take(10) >= day.toString() && t.status in active
+        return this == if (upcoming) Upcoming else Past
+    }
+
+    private companion object {
+        val active =
+            setOf(
+                "HELD",
+                "PAYMENT_PENDING",
+                "PAYMENT_SUCCESS",
+                "BOOKING_REQUESTED",
+                "BOOKING_UNKNOWN",
+                "CONFIRMED",
+                "CANCELLATION_REQUESTED",
+            )
+    }
+}
+
+@Serializable
+data class SavedPassenger(
+    val dateOfBirth: String? = null,
+    val mobile: String? = null,
+    val id: String,
+    val name: String,
+    val age: Int? = null,
+    val gender: String,
+)
+
+@Serializable
+data class ManifestRider(
+    val name: String,
+    val seatNo: String,
+    val age: Int? = null,
+    val gender: String = "",
+)
+
+@Serializable
+data class IssuedTicket(
+    val bookingId: String,
+    val ticketNumber: String? = null,
+    val pnrNumber: String? = null,
+    val booking: Trip,
+)
+
+fun SavedPassenger.ageAt(date: LocalDate): Int? =
+    dateOfBirth?.let {
+        runCatching { java.time.Period.between(LocalDate.parse(it.take(10)), date).years }
+            .getOrNull()
+    } ?: age
+
+val Trip.awaitingOperator: Boolean
+    get() = status in setOf("PAYMENT_SUCCESS", "BOOKING_REQUESTED", "BOOKING_UNKNOWN")
+
+val Trip.needsUpdates: Boolean
+    get() =
+        awaitingOperator ||
+            status in
+                setOf("PAYMENT_PENDING", "HELD", "CANCELLATION_REQUESTED", "REFUND_PENDING") ||
+            (status == "CONFIRMED" &&
+                (providerTicketNo.isNullOrBlank() || providerPnrNo.isNullOrBlank())) ||
+            refunds.any { it.status in setOf("PENDING", "PROCESSING") }

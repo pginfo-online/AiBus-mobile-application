@@ -1,0 +1,16 @@
+GET users/profile 401
+GET bookings/my-bookings 401
+GET search?fromCityId=4562&toCityId=4292&journeyDate=2020-01-01 400
+POST payments/webhook/razorpay 403
+GET offers 200
+POST auth/otp/send 200
+POST auth/otp/verify 200
+POST auth/refresh 200
+GET users/profile 200
+GET users/wallet 200
+POST users/passengers 200
+POST users/passengers 200
+PATCH users/passengers/:id 200
+GET users/passengers 200
+GET bookings/my-bookings?limit=20 200
+POST auth/logout 200

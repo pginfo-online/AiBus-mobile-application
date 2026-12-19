@@ -1,0 +1,3 @@
+[{"_sum":{"discountAmount":"0","totalFare":"210"},"_count":1,"status":"CONFIRMED"},{"_sum":{"discountAmount":"71","totalFare":"1609"},"_count":8,"status":"CANCELLED"}]
+[{"_sum":{"amount":"1000"},"_count":5,"status":"COMPLETED","destination":"WALLET"},{"_sum":{"amount":"609"},"_count":3,"status":"COMPLETED","destination":"ORIGINAL_PAYMENT_METHOD"}]
+{"walletBalance":"500"}
