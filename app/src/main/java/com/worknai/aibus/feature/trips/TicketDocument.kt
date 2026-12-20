@@ -30,12 +30,15 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import androidx.core.graphics.createBitmap
 import com.worknai.aibus.domain.*
 import com.worknai.aibus.feature.*
 import com.worknai.aibus.feature.State
 import com.worknai.aibus.ui.*
 import java.io.File
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.*
@@ -260,7 +263,7 @@ fun JourneyCard(t: Trip, s: State, vm: TravelViewModel) {
                             t.busType.replace('_', ' ').lowercase().replaceFirstChar {
                                 it.uppercase()
                             },
-                            t.journeyDate.take(10),
+                            "${t.seats.size} " + if (t.seats.size == 1) "seat" else "seats",
                         )
                         .filter { it.isNotBlank() }
                         .joinToString("  •  ")
@@ -379,7 +382,7 @@ fun JourneyCard(t: Trip, s: State, vm: TravelViewModel) {
                                     )
                                 Action(
                                     if (sharing) "Preparing ticket…" else "Share your ticket",
-                                    !sharing && !s.cached && !s.busy,
+                                    !sharing && !s.cached && !s.busy && !t.missingCodes,
                                 ) {
                                     sharing = true
                                     error = false
@@ -397,7 +400,7 @@ fun JourneyCard(t: Trip, s: State, vm: TravelViewModel) {
                                 }
                             }
                         }
-                    if (t.providerTicketNo != null && t.providerPnrNo != null)
+                    if (!t.missingCodes)
                         Action("View PDF", !s.cached && !s.busy) { document = true }
                 }
                 if (status == "Confirmation pending")
@@ -423,7 +426,16 @@ private fun TicketHeader(t: Trip, status: String) {
                 .padding(gap),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(t.bookingNumber, style = MaterialTheme.typography.labelMedium)
+            val duration = remember(t.pickupTime, t.dropoffTime) {
+                runCatching {
+                    fun local(value: String) = java.time.LocalDateTime.parse(value.take(16).replace(' ', 'T'))
+                    java.time.Duration.between(local(t.pickupTime), local(t.dropoffTime)).toMinutes()
+                }.getOrNull()?.takeIf { it > 0 }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(t.bookingNumber, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                duration?.let { Text("${it / 60}h ${it % 60}m", style = MaterialTheme.typography.labelMedium) }
+            }
             Stop(t.fromCityName, t.pickupLocation, t.pickupTime)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -454,7 +466,7 @@ fun AddTripToCalendar(t: Trip) {
                 }
                 .getOrNull()
         } ?: return
-    if (times.second <= times.first) return
+    if (times.second <= times.first || times.first <= System.currentTimeMillis()) return
     OutlinedButton(
         {
             val insert =
@@ -516,3 +528,29 @@ private suspend fun fetchTicket(
             throw e
         }
     }
+
+@Composable
+fun BoardingDetails(t: Trip) {
+    val context = LocalContext.current
+    val details = listOf("address", "landmark").mapNotNull { key ->
+        (t.pickupSnapshot?.get(key) as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+    }.distinct()
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Title(t.pickupLocation.ifBlank { t.fromCityName })
+        details.forEach { Text(it) }
+        Text("${t.fromCityName} • ${t.pickupTime.clockTime()}")
+        Note(t.pickupTime.takeIf { it.length >= 10 }?.take(10) ?: t.journeyDate.take(10))
+        OutlinedButton({
+            val place = android.net.Uri.encode("${t.pickupLocation}, ${t.fromCityName}")
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, "geo:0,0?q=$place".toUri()))
+            } catch (_: android.content.ActivityNotFoundException) {
+                android.widget.Toast.makeText(context, "No maps app available", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }) {
+            Icon(Icons.Outlined.LocationOn, null)
+            Spacer(Modifier.width(4.dp))
+            Text("Find on map")
+        }
+    }
+}

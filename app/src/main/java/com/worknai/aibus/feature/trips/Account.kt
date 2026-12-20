@@ -203,10 +203,9 @@ fun Account(s: State, vm: TravelViewModel, mode: String) {
 fun Ticket(s: State, vm: TravelViewModel) {
     val t = s.trip
     if (t == null) {
-        if (s.busy) Loading() else Action("Check booking") { vm.details() }
+        if (s.busy) TicketPlaceholder() else Action("Check booking") { vm.details() }
         return
     }
-    val confirmed = t.status == "CONFIRMED"
     var waiting by remember(t.id) { mutableStateOf(true) }
     LaunchedEffect(t.id, t.awaitingOperator) {
         waiting = t.awaitingOperator
@@ -230,6 +229,57 @@ fun Ticket(s: State, vm: TravelViewModel) {
         }
         return
     }
+    if (s.busy && s.cached) {
+        TicketPlaceholder()
+        return
+    }
+    var section by rememberSaveable(t.id) { mutableIntStateOf(0) }
+    Column {
+        PrimaryTabRow(selectedTabIndex = section) {
+            listOf("Ticket", "Updates", "Boarding").forEachIndexed { index, label ->
+                Tab(selected = section == index, onClick = { section = index }, text = { Text(label) })
+            }
+        }
+        if (section != 0) {
+            key(section) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(gap)) {
+                    Panel {
+                        if (section == 2) BoardingDetails(t)
+                        else {
+                            Title(t.operatorName)
+                            Text(t.status.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() })
+                            if (s.cached) Note("Saved copy • Refresh online for current status")
+                            if (t.status == "CONFIRMED") Note("Live vehicle location is unavailable for this booking.")
+                            t.refunds.forEach { Text("Refund ₹${it.amount.content} • ${it.status}") }
+                            Action("Refresh status", !s.busy) { vm.details() }
+                        }
+                    }
+                }
+            }
+        } else TicketBody(t, s, vm)
+    }
+}
+
+@Composable
+private fun TicketPlaceholder() {
+    Column(Modifier.padding(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        Surface(shape = curves, color = colors.surface) {
+            Column {
+                Spacer(Modifier.fillMaxWidth().height(138.dp).background(colors.primaryContainer))
+                repeat(3) {
+                    Spacer(Modifier.padding(gap).fillMaxWidth(if (it == 0) .7f else .4f)
+                        .height(18.dp).background(colors.surfaceVariant, CircleShape))
+                }
+            }
+        }
+        repeat(3) { Spacer(Modifier.fillMaxWidth().height(64.dp).background(colors.surfaceVariant, curves)) }
+    }
+}
+
+@Composable
+private fun TicketBody(t: Trip, s: State, vm: TravelViewModel) {
+    val confirmed = t.status == "CONFIRMED"
     Column(
         Modifier.verticalScroll(rememberScrollState()).padding(gap),
         verticalArrangement = Arrangement.spacedBy(gap),
@@ -246,7 +296,12 @@ fun Ticket(s: State, vm: TravelViewModel) {
                 }
             )
         }
-        JourneyCard(t, s, vm)
+        androidx.compose.animation.AnimatedVisibility(
+            visibleState = remember(t.id) {
+                androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true }
+            },
+            enter = fadeIn() + slideInVertically { it / 12 },
+        ) { JourneyCard(t, s, vm) }
         if (confirmed && !s.cached && t.journeyDate.take(10) >= today().toString())
             AddTripToCalendar(t)
         t.refunds.forEach {
@@ -259,6 +314,8 @@ fun Ticket(s: State, vm: TravelViewModel) {
                 )
             }
         }
+        if (t.status == "HOLD_EXPIRED")
+            Note("The seat hold expired. Check any debit before booking again.")
         if (t.status == "PAYMENT_FAILED")
             Note(
                 "Payment failed. No ticket was issued. Check any debit with your bank before booking again."
@@ -267,7 +324,7 @@ fun Ticket(s: State, vm: TravelViewModel) {
             Note(
                 "The operator could not confirm your ticket. Check refund details or contact booking help."
             )
-        if (t.id == s.resumableId && !s.cached)
+        if (t.id == s.resumableId && !s.cached && !s.uncertain)
             OutlinedButton(vm::resumePayment, Modifier.fillMaxWidth(), enabled = !s.busy) {
                 Text("Resume original payment")
             }

@@ -208,6 +208,7 @@ data class Trip(
     val busType: String = "",
     val refunds: List<Refund> = emptyList(),
     val payments: List<OrderSummary> = emptyList(),
+    val pickupSnapshot: JsonObject? = null,
 ) {
     val title
         get() = "$fromCityName → $toCityName"
@@ -331,11 +332,14 @@ fun SavedPassenger.ageAt(date: LocalDate): Int? =
 val Trip.awaitingOperator: Boolean
     get() = status in setOf("PAYMENT_SUCCESS", "BOOKING_REQUESTED", "BOOKING_UNKNOWN")
 
+val Trip.missingCodes: Boolean
+    get() = providerTicketNo.isNullOrBlank() || providerPnrNo.isNullOrBlank()
+
 val Trip.needsUpdates: Boolean
     get() =
         awaitingOperator ||
             status in
                 setOf("PAYMENT_PENDING", "HELD", "CANCELLATION_REQUESTED", "REFUND_PENDING") ||
             (status == "CONFIRMED" &&
-                (providerTicketNo.isNullOrBlank() || providerPnrNo.isNullOrBlank())) ||
+                missingCodes) ||
             refunds.any { it.status in setOf("PENDING", "PROCESSING") }

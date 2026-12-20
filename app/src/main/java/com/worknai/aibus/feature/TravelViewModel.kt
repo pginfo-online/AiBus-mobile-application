@@ -381,6 +381,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
     }
 
     fun cities(q: String) = runTask {
+        currentCoroutineContext().ensureActive()
         change { copy(cities = emptyList()) }
         if (q.isNotBlank()) delay(280)
         val list = repo.cities(q.trim())
@@ -668,7 +669,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                         }
                         val latest = repo.trip(initial.id)
                         val result =
-                            if (latest.status == "CONFIRMED") {
+                            if (latest.status == "CONFIRMED" && latest.missingCodes) {
                                 try {
                                     repo.ticket(initial.id)
                                 } catch (_: Exception) {
@@ -712,8 +713,8 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                     }
                 }
                 val latest = repo.trip(id)
-                changeTrip(latest)
-                if (latest.status == "PAYMENT_PENDING" && payment == null)
+                if (s.trip?.id == id) changeTrip(latest)
+                if (s.trip?.id == id && latest.status == "PAYMENT_PENDING" && payment == null)
                     change { copy(message = "Checkout interrupted. Checking your original order…") }
             } catch (c: CancellationException) {
                 throw c
@@ -861,7 +862,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
     }
 
     fun history(more: Boolean = false, filter: TripFilter = s.filter) = runTask {
-        if (!more) {
+        if (!more && (filter != s.filter || s.trips.isEmpty())) {
             val cached = repo.cachedTrips().filter { filter.accepts(it) }
             currentCoroutineContext().ensureActive()
             change {
@@ -885,8 +886,14 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
     }
 
     private fun changeTrip(item: Trip, live: Boolean = true) {
-        val resumable =
-            if (live && item.status == "PAYMENT_PENDING") repo.pending()?.bookingId else null
+        val resumable = if (live && item.status == "PAYMENT_PENDING") {
+            repo.pending()?.takeIf { pending ->
+                pending.bookingId == item.id && item.payments.any {
+                    it.status == "PENDING" && it.gateway == "RAZORPAY" &&
+                        it.merchantTxnId == pending.merchantTxnId && it.gatewayOrderId == pending.orderId
+                }
+            }?.bookingId
+        } else null
         change {
             copy(
                 trip = item,
@@ -935,8 +942,9 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                 }
             }
             val fresh = repo.trip(id)
+            currentCoroutineContext().ensureActive()
             changeTrip(fresh)
-            if (
+            if (fresh.missingCodes &&
                 fresh.status in
                     listOf("CONFIRMED", "CANCELLED", "REFUNDED", "CANCELLATION_REQUESTED")
             ) {

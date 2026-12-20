@@ -104,7 +104,10 @@ private fun Root(
         ) {
             nav.popBackStack(Page.Home.name, false)
         } else if (restored == Page.Ticket.name && vm.state.value.trip == null) {
-            nav.popBackStack(Page.Trips.name, false)
+            if (!nav.popBackStack(Page.Trips.name, false)) {
+                nav.navigate(Page.Trips.name) { popUpTo(Page.Home.name) }
+            }
+            vm.history()
         } else {
             vm.restoreRoute(restored)
         }
@@ -231,6 +234,9 @@ private fun Root(
                                             "${s.buses.size} ${if(s.buses.size==1) "bus" else "buses"}"
                                         else s.route.title
                                     )
+                            }
+                            if (page == Page.Ticket) {
+                                IconButton({ vm.go(Page.Help) }) { Icon(Icons.AutoMirrored.Outlined.HelpOutline, "Booking support") }
                             }
                             if (page == Page.Home)
                                 listOf(

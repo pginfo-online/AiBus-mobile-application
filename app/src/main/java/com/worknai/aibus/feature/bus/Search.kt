@@ -359,8 +359,8 @@ fun Cities(s: State, vm: TravelViewModel, origin: Boolean, back: () -> Unit) {
         OutlinedTextField(
             q,
             {
-                q = it
-                vm.cities(it)
+                q = it.take(80)
+                vm.cities(q)
             },
             Modifier.padding(top = 14.dp).fillMaxWidth().focusRequester(focus),
             singleLine = true,
@@ -384,15 +384,24 @@ fun Cities(s: State, vm: TravelViewModel, origin: Boolean, back: () -> Unit) {
                         Icon(Icons.Outlined.Close, "Clear search")
                     }
             },
-            placeholder = { Text("Search area") },
+            placeholder = { Text(if (origin) "From • City or state" else "To • City or state") },
         )
         Spacer(Modifier.height(12.dp))
+        val other = if (origin) s.to else s.from
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (origin) "Leaving from" else "Going to", Modifier.weight(1f),
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            IconButton({ vm.cities(q) }, enabled = !s.busy) {
+                Icon(Icons.Outlined.Refresh, "Refresh cities")
+            }
+        }
         if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         else if (s.cities.isEmpty()) {
             Panel {
                 Title(if (s.message != null) "Cities unavailable" else "No cities found")
-                Note(s.message ?: "Try another city name or check your connection.")
-                Action("Retry") { vm.cities(q) }
+                Note(s.message ?: "Check the spelling or try a nearby city.")
+                if (s.message != null) Action("Retry") { vm.cities(q) }
+                else Action("Show top cities") { q = ""; vm.cities("") }
             }
         } else
             LazyColumn {
@@ -411,22 +420,6 @@ fun Cities(s: State, vm: TravelViewModel, origin: Boolean, back: () -> Unit) {
                             )
                             HorizontalDivider()
                         }
-                        items(
-                            s.recent
-                                .flatMap { listOf(it.from, it.to) }
-                                .distinctBy { it.providerCityId }
-                        ) { city ->
-                            ListItem(
-                                content = { Text(city.name) },
-                                leadingContent = { Icon(Icons.Outlined.LocationCity, null) },
-                                modifier =
-                                    Modifier.clickable {
-                                        vm.choose(city, origin)
-                                        back()
-                                    },
-                            )
-                            HorizontalDivider()
-                        }
                     }
                     item {
                         Spacer(Modifier.height(20.dp))
@@ -437,10 +430,12 @@ fun Cities(s: State, vm: TravelViewModel, origin: Boolean, back: () -> Unit) {
                     ListItem(
                         content = { Text(city.name) },
                         supportingContent =
-                            if (city.State.isBlank()) null else ({ Note(city.State) }),
+                            if (city.providerCityId == other?.providerCityId)
+                                ({ Note(if (origin) "Already your destination" else "Already your departure") })
+                            else if (city.State.isBlank()) null else ({ Note(city.State) }),
                         leadingContent = { Icon(Icons.Outlined.LocationCity, null) },
                         modifier =
-                            Modifier.clickable {
+                            Modifier.clickable(enabled = city.providerCityId != other?.providerCityId) {
                                 vm.choose(city, origin)
                                 back()
                             },

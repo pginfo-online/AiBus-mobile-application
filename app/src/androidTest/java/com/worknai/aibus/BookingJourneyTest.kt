@@ -230,12 +230,29 @@ class BookingJourneyTest {
         } else find(hasText("Pay with wallet") and isEnabled()).performClick()
         find(hasText("Booking confirmed"))
         if (args.getString("verifyHistory") == "yes") {
+            // Never select another confirmed trip when the test account already has bookings.
+            val reference = find(hasText("AIB-", substring = true)).fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+                .first { it.text.startsWith("AIB-") }.text
             capture("confirmation")
+            tap("Boarding")
+            find(hasText("Find on map")).assertExists()
+            capture("boarding-tab")
+            tap("Updates")
+            find(hasText("Refresh status")).assertExists()
+            tap("Ticket")
+            find(hasText("Booking confirmed")).assertExists()
             find(hasContentDescription("Back")).performClick()
             tap("Bookings")
-            val card = find(hasTestTag("live-booking") and hasText("Confirmed"))
+            val card = find(hasTestTag("live-booking") and hasText("Confirmed") and
+                hasText(reference, substring = true)).performScrollTo()
             capture("bookings")
+            find(hasText("Boarding point") and hasAnyAncestor(hasTestTag("live-booking") and
+                hasText(reference, substring = true))).performClick()
+            find(hasText("Find on map")).assertExists()
+            tap("Close")
             card.performClick()
+            find(hasText(reference)).assertExists()
             find(hasText("View PDF") and isEnabled())
             find(hasText("View ticket details")).performScrollTo().performClick()
             find(hasContentDescription("Copy PNR"))

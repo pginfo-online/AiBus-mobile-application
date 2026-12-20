@@ -16,7 +16,7 @@ android {
         applicationId = "com.worknai.aibus"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
+        versionCode = 6
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -24,8 +24,10 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
-            buildConfigField("String", "API", "\"https://api.aibus.store/api/v1/\"")
+            val usb = providers.gradleProperty("AIBUS_USB_UAT").orNull == "true"
+            applicationIdSuffix = if (usb) ".uat" else ".debug"
+            val endpoint = if (usb) "http://127.0.0.1:4187/api/v1/" else "https://api.aibus.store/api/v1/"
+            buildConfigField("String", "API", "\"$endpoint\"")
         }
         release {
             val url = providers.gradleProperty("AIBUS_API")

@@ -39,13 +39,13 @@ private fun Trip.displayDate() =
 @Composable
 fun Trips(s: State, vm: TravelViewModel, searching: Boolean) {
     var number by rememberSaveable { mutableStateOf("") }
-    val day = remember { today() }
+    val day = today()
     val sections =
         remember(s.trips, s.filter, day) {
             if (s.filter == TripFilter.All) {
                 val (upcoming, previous) =
                     s.trips.partition { TripFilter.Upcoming.accepts(it, day) }
-                listOf("Upcoming trips" to upcoming, "Past bookings" to previous)
+                listOf("Upcoming trips" to upcoming.sortedBy { it.pickupTime }, "Past bookings" to previous)
             } else listOf("" to s.trips)
         }
     val listState = rememberLazyListState()
@@ -117,7 +117,13 @@ fun Trips(s: State, vm: TravelViewModel, searching: Boolean) {
                         }
                     }
                 }
-            if (s.filter != TripFilter.All || s.trips.isEmpty()) filters()
+            filters()
+            if (s.message != null && !s.busy) item(key = "history_error") {
+                Panel(Modifier.padding(horizontal = gap)) {
+                    Note(s.message)
+                    TextButton({ vm.history() }) { Text("Retry") }
+                }
+            }
             if (s.filter == TripFilter.Past)
                 item(key = "past_heading") { GroupHeading("Past bookings") }
             if (s.historyCached)
@@ -149,9 +155,8 @@ fun Trips(s: State, vm: TravelViewModel, searching: Boolean) {
                         }
                 }
             sections.forEach { (heading, trips) ->
-                if (heading == "Past bookings" && s.trips.isNotEmpty()) {
+                if (heading.isNotEmpty() && trips.isNotEmpty()) {
                     item(key = "heading_$heading") { GroupHeading(heading) }
-                    filters()
                 }
                 items(trips, key = { it.id }, contentType = { "trip" }) { t ->
                     BookingCard(
@@ -298,6 +303,13 @@ private fun BookingCard(
 
 @Composable
 private fun JourneySky(t: Trip) {
+    var boarding by rememberSaveable(t.id) { mutableStateOf(false) }
+    if (boarding) AlertDialog(
+        onDismissRequest = { boarding = false },
+        title = { Title("Boarding point") },
+        text = { BoardingDetails(t) },
+        confirmButton = { TextButton({ boarding = false }) { Text("Close") } },
+    )
     Box(
         Modifier.fillMaxWidth()
             .heightIn(min = 132.dp)
@@ -355,12 +367,13 @@ private fun JourneySky(t: Trip) {
                     fontSize = 32.sp,
                     lineHeight = 38.sp,
                 )
-                Text(t.displayDate(), color = Color.White, fontSize = 14.sp)
+                Text((if (t.journeyDate.take(10) == today().toString()) "Today • " else "") + t.displayDate(), color = Color.White, fontSize = 14.sp)
             }
-            Surface(shape = CircleShape, color = Color.White, contentColor = Color.Black) {
+            Surface(onClick = { boarding = true }, shape = CircleShape, color = Color.White, contentColor = Color.Black) {
                 Row(Modifier.padding(10.dp)) {
                     Icon(Icons.Outlined.LocationOn, null, Modifier.size(17.dp))
-                    Text(" Boarding point", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Boarding point", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
             }
         }
