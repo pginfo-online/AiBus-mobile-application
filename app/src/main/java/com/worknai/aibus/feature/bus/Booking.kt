@@ -71,11 +71,29 @@ fun Seats(s: State, vm: TravelViewModel) {
             Modifier.fillMaxWidth().background(colors.surface).padding(horizontal = gap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.weight(1f)) { Note("Tap a seat to select") }
+            Box(Modifier.weight(1f)) {
+                val limit = minOf(6, chart.MaxAllowedSeats ?: 6)
+                Note("Select up to $limit " + if (limit == 1) "seat" else "seats")
+            }
             if (chart.CancellationPolicy != null) {
                 TextButton({ showPolicy = true }) { Text("Policy") }
             }
             TextButton({ legend = true }) { Text("Seat guide") }
+        }
+        var activeDeck by rememberSaveable(s.bus?.RouteBusId) { mutableStateOf(deckKeys.firstOrNull()) }
+        val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
+        if (compact && deckKeys.size > 1) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                deckKeys.forEach { deck ->
+                    val count = s.selected.count { it.deck == deck }
+                    FilterChip(
+                        selected = activeDeck == deck,
+                        onClick = { activeDeck = deck },
+                        label = { Text((if (deck == 1) "Lower deck" else "Upper deck") +
+                            if (count > 0) " ($count)" else "") },
+                    )
+                }
+            }
         }
         if (decks.isEmpty())
             Panel {
@@ -86,7 +104,7 @@ fun Seats(s: State, vm: TravelViewModel) {
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
-            val availableWidth = if (deckKeys.size > 1) maxWidth * .56f else maxWidth
+            val availableWidth = if (!compact && deckKeys.size > 1) (maxWidth - 12.dp) / 2 else maxWidth
             Row(
                 Modifier.fillMaxSize()
                     .verticalScroll(rememberScrollState())
@@ -94,7 +112,7 @@ fun Seats(s: State, vm: TravelViewModel) {
                     .padding(vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
             ) {
-                deckKeys.forEach { deckNo ->
+                deckKeys.filter { !compact || it == activeDeck || activeDeck !in deckKeys }.forEach { deckNo ->
                     val seats = decks[deckNo].orEmpty()
                     if (seats.isNotEmpty()) {
                         val cols = seats.maxOf { it.column + it.width.coerceAtLeast(1) }
@@ -264,7 +282,7 @@ fun Seats(s: State, vm: TravelViewModel) {
     }
     if (price && s.selected.isNotEmpty()) {
         ModalBottomSheet(onDismissRequest = { price = false }) {
-            Column(Modifier.padding(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
                 SheetHeading("Price breakup") { price = false }
                 s.selected.forEach { seat ->
                     Row {
@@ -356,7 +374,7 @@ private fun FareSummary(s: State, expanded: Boolean = false, click: () -> Unit) 
             .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("${s.selected.size} selected", Modifier.weight(1f))
+        Text(s.selected.joinToString(", ", prefix = "Selected • ") { it.seat_no }, Modifier.weight(1f))
         Title(s.selected.sumOf { it.total_fare.toBigDecimal() }.toDouble().rupees())
         Icon(
             if (expanded) Icons.Outlined.IndeterminateCheckBox else Icons.Outlined.AddBox,
@@ -416,7 +434,7 @@ fun Passengers(s: State, vm: TravelViewModel) {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     if (details)
         ModalBottomSheet(onDismissRequest = { details = false }) {
-            Column(Modifier.padding(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
                 SheetHeading("Booking details") { details = false }
                 Title(s.bus?.CompanyName.orEmpty())
                 Note(s.bus?.BusTypeName.orEmpty())
@@ -771,13 +789,17 @@ fun Review(s: State, vm: TravelViewModel) {
                     else "Hold expired. Search again."
                 )
                 Text(s.bus?.CompanyName.orEmpty())
-                Text("${s.pickup?.PickupName}  •  ${s.pickup?.PickupTime}")
-                Text("${s.drop?.DropoffName}  •  ${s.drop?.DropoffTime}")
+                Text("${s.pickup?.PickupName}  •  ${s.pickup?.PickupTime.orEmpty().tripTime()}")
+                Text("${s.drop?.DropoffName}  •  ${s.drop?.DropoffTime.orEmpty().tripTime()}")
                 HorizontalDivider()
                 s.selected.forEach {
-                    Text(
-                        "Seat ${it.seat_no}   ${s.riders[it.seat_no]?.name}   ${it.total_fare.rupees()}"
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Title(s.riders[it.seat_no]?.name.orEmpty())
+                            Note("Seat ${it.seat_no} • " + if (it.deck == 1) "Lower deck" else "Upper deck")
+                        }
+                        Text(it.total_fare.rupees())
+                    }
                 }
                 Note("${s.email}  •  ${s.phone}")
             }
@@ -807,16 +829,24 @@ fun Review(s: State, vm: TravelViewModel) {
                 com.worknai.aibus.feature.offers.Coupon(s, vm)
                 Note(
                     if (s.wallet)
-                        "Your wallet will be charged up to the payable amount. Pay any remainder through Razorpay."
-                    else "Review the final amount in Razorpay before payment."
+                        "Your wallet will be charged up to the payable amount. Pay any remainder through Cashfree."
+                    else "Review the final amount in Cashfree before payment."
                 )
+                if (left in 1..89) {
+                    Text(
+                        "Seat hold expires in less than 90 seconds — complete payment promptly or reselect seats if checkout declines.",
+                        color = colors.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 Note("Leaving this page returns home. Unpaid holds expire automatically.")
             }
         }
         Footer(
             if (s.writing) "Processing…"
-            else if (s.wallet) "Pay with wallet" else "Continue to Razorpay",
+            else if (s.wallet) "Pay with wallet" else "Continue to Cashfree",
             left > 0 && (s.coupon.isEmpty() || s.discount != null) && !s.busy && !s.uncertain,
+            summary = "Total  ${finalPayable.rupees()}",
         ) {
             vm.checkout()
         }

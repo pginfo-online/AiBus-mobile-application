@@ -38,6 +38,7 @@ private fun Trip.displayDate() =
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Trips(s: State, vm: TravelViewModel, searching: Boolean) {
+    var contact by remember(s.signed) { mutableStateOf("") }
     var number by rememberSaveable { mutableStateOf("") }
     val day = today()
     val sections =
@@ -45,7 +46,7 @@ fun Trips(s: State, vm: TravelViewModel, searching: Boolean) {
             if (s.filter == TripFilter.All) {
                 val (upcoming, previous) =
                     s.trips.partition { TripFilter.Upcoming.accepts(it, day) }
-                listOf("Upcoming trips" to upcoming.sortedBy { it.pickupTime }, "Past bookings" to previous)
+                listOf("Upcoming trips" to upcoming.sortedWith(compareBy({ it.journeyDate }, { it.pickupTime })), "Past bookings" to previous)
             } else listOf("" to s.trips)
         }
     val listState = rememberLazyListState()
@@ -62,8 +63,7 @@ fun Trips(s: State, vm: TravelViewModel, searching: Boolean) {
                 item(key = "guest_note") {
                     Box(Modifier.padding(horizontal = gap)) { Note("Guest trips on this device") }
                 }
-            if (s.signed)
-                item(key = "ticket_search") {
+            item(key = "ticket_search") {
                     AnimatedVisibility(
                         visible = searching,
                         enter = expandVertically() + fadeIn(),
@@ -71,10 +71,15 @@ fun Trips(s: State, vm: TravelViewModel, searching: Boolean) {
                     ) {
                         Panel(Modifier.padding(horizontal = gap)) {
                             Field("Ticket number, PNR or booking ID", number) {
-                                number = it.trim().take(100)
+                                number = it.trim().take(80)
                             }
-                            Action("Find ticket", !s.busy && number.isNotBlank()) {
-                                vm.lookup(number)
+                            if (!s.signed) {
+                                Field("Booking phone or email", contact) { contact = it.take(254) }
+                                Note("Use the contact details entered at checkout.")
+                            }
+                            Action("Find ticket", !s.busy && number.length in 3..80 &&
+                                (s.signed || contact.trim().length >= 5)) {
+                                vm.lookup(number, contact)
                             }
                         }
                     }
@@ -207,7 +212,7 @@ private fun BookingCard(
             .clickable(onClickLabel = "See details") { vm.details(t) },
         shape = RoundedCornerShape(16.dp),
         color = colors.surface,
-        shadowElevation = if (upcoming) 5.dp else 0.dp,
+        shadowElevation = if (upcoming) 2.dp else 0.dp,
         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .6f)),
     ) {
         Column {
@@ -216,7 +221,7 @@ private fun BookingCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (!upcoming) Brand(34.dp)
                     Text(
-                        if (upcoming) "Bus to ${t.toCityName}" else "  Bus",
+                        if (upcoming) "Bus to ${t.toCityName}" else "  ${t.bookingNumber}",
                         Modifier.weight(1f),
                         fontSize = if (upcoming) 21.sp else 14.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -263,7 +268,7 @@ private fun BookingCard(
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.PeopleOutline, null, Modifier.size(18.dp))
-                    Box(Modifier.weight(1f)) { Note(" ${t.seats.size}   •   ${t.bookingNumber}") }
+                    Box(Modifier.weight(1f)) { Note(" " + t.seats.joinToString(", ", prefix = "Seats  ") { it.seatNo } + if (upcoming) "  •  ${t.bookingNumber}" else "") }
                     Text("₹" + t.totalFare.content, fontWeight = FontWeight.Bold)
                 }
                 t.refunds.forEach { refund ->

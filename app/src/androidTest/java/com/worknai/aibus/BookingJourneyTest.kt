@@ -149,7 +149,7 @@ class BookingJourneyTest {
     fun walletCycle() {
         val args = InstrumentationRegistry.getArguments()
         val mode = args.getString("uat")
-        val gateway = mode in listOf("razorpay", "guest", "split")
+        val gateway = mode in listOf("cashfree", "guest", "split")
         Assume.assumeTrue((gateway || mode == "wallet") && BuildConfig.DEBUG)
         if (mode == "guest" || mode == "split") {
             tap("My Account")
@@ -220,7 +220,7 @@ class BookingJourneyTest {
         find(hasText("Fare breakdown"))
         capture("review")
         if (gateway) {
-            find(hasText(if (mode == "split") "Pay with wallet" else "Continue to Razorpay") and isEnabled()).performClick()
+            find(hasText(if (mode == "split") "Pay with wallet" else "Continue to Cashfree") and isEnabled()).performClick()
             // The test operator completes the hosted sandbox payment.
             ui.waitUntil(180000) {
                 ui.onAllNodes(hasText("Booking confirmed"))

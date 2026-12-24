@@ -5,8 +5,12 @@ import com.worknai.aibus.feature.*
 import com.worknai.aibus.ui.*
 import java.net.SocketTimeoutException
 import kotlinx.serialization.json.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
+import retrofit2.HttpException
+import retrofit2.Response
 
 class BookingTest {
     private val seat = Seat("L1", 1, 1, 0, 0, 1, total_fare = 210.0, base_fare = 200.0)
@@ -34,6 +38,31 @@ class BookingTest {
         val e = SocketTimeoutException("sensitive")
         assertTrue(errorText(e, true).contains("pending"))
         assertFalse(errorText(e, false).contains("sensitive"))
+    }
+
+    @Test
+    fun errorTextSurfacesOtpAndSmsErrors() {
+        val jsonType = "application/json".toMediaType()
+        val otpInvalid =
+            HttpException(
+                Response.error<String>(
+                    401,
+                    """{"success":false,"error":{"code":"AUTH_INVALID","message":"Invalid verification code. 4 attempts remaining."}}"""
+                        .toResponseBody(jsonType),
+                )
+            )
+        assertEquals("Invalid verification code. 4 attempts remaining.", errorText(otpInvalid, false))
+
+        val smsUnavailable =
+            HttpException(
+                Response.error<String>(
+                    503,
+                    """{"success":false,"error":{"code":"SMS_NOT_CONFIGURED","message":"SMS delivery is unavailable"}}"""
+                        .toResponseBody(jsonType),
+                )
+            )
+        assertEquals("SMS delivery is unavailable", errorText(smsUnavailable, false))
+        assertTrue(errorText(smsUnavailable, true).contains("pending"))
     }
 
     @Test

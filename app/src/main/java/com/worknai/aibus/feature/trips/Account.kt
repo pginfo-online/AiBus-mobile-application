@@ -30,29 +30,29 @@ fun Account(s: State, vm: TravelViewModel, mode: String) {
     val haptics = LocalHapticFeedback.current
     var mobile by rememberSaveable { mutableStateOf(true) }
     var id by rememberSaveable { mutableStateOf("") }
-    var secret by rememberSaveable { mutableStateOf("") }
-    var resendCycle by rememberSaveable { mutableIntStateOf(0) }
-    var cooldown by
-        rememberSaveable(s.otpPhone, resendCycle) {
-            mutableIntStateOf(if (s.otpPhone != null) s.otpCooldownSeconds.coerceAtLeast(30) else 0)
-        }
-    LaunchedEffect(s.otpPhone, resendCycle) {
-        while (cooldown > 0) {
-            delay(1000)
-            cooldown = (cooldown - 1).coerceAtLeast(0)
-        }
+    var secret by remember(mobile, s.otpPhone, s.signed) { mutableStateOf("") }
+    var cooldown by remember(s.otpRetryAt) { mutableIntStateOf(0) }
+    LaunchedEffect(s.otpRetryAt) {
+        do {
+            val remaining = s.otpRetryAt - android.os.SystemClock.elapsedRealtime()
+            cooldown = ((remaining.coerceAtLeast(0) + 999) / 1000).toInt()
+            if (cooldown > 0) delay(remaining.coerceAtMost(1000))
+        } while (cooldown > 0)
     }
     val launchPhoneHint = rememberPhoneNumberHintLauncher { picked ->
         id = picked
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
-    SmsOtpAutofillEffect(active = !s.signed && s.otpPhone != null) { code ->
+    val appHash = remember(context) { getSmsRetrieverHash(context) }
+    SmsOtpAutofillEffect(
+        active = mobile && !s.signed && s.otpPhone != null,
+        preferRetriever = appHash != null,
+    ) { code ->
         val phone = s.otpPhone ?: return@SmsOtpAutofillEffect
         secret = code
         if (!s.busy && code.length in 4..6) {
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             vm.login(phone, code, true)
-            secret = ""
         }
     }
     Column(
@@ -69,13 +69,12 @@ fun Account(s: State, vm: TravelViewModel, mode: String) {
                     Field(
                         "One-time password",
                         secret,
-                        KeyboardType.NumberPassword,
+                        KeyboardType.Number,
                         contentType = ContentType.SmsOtpCode,
                         imeAction = ImeAction.Done,
                         onImeAction = {
                             if (!s.busy && secret.length in 4..6) {
                                 vm.login(s.otpPhone, secret, true)
-                                secret = ""
                             }
                         },
                     ) { raw ->
@@ -85,18 +84,16 @@ fun Account(s: State, vm: TravelViewModel, mode: String) {
                         // Auto-submit when a full 6-digit OTP is pasted or autofilled at once
                         if (next.length == 6 && prevLen <= 1 && !s.busy) {
                             vm.login(s.otpPhone, next, true)
-                            secret = ""
                         }
                     }
                     Action("Verify OTP", !s.busy && secret.length in 4..6) {
                         vm.login(s.otpPhone, secret, true)
-                        secret = ""
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(
                             {
-                                vm.send(s.otpPhone, getSmsRetrieverHash(context))
-                                resendCycle++
+                                vm.send(s.otpPhone, appHash)
+                                secret = ""
                             },
                             enabled = !s.busy && cooldown <= 0,
                         ) {
@@ -133,7 +130,7 @@ fun Account(s: State, vm: TravelViewModel, mode: String) {
                             },
                             onImeAction = {
                                 if (!s.busy && id.matches(Regex("[6-9][0-9]{9}"))) {
-                                    vm.send(id, getSmsRetrieverHash(context))
+                                    vm.send(id, appHash)
                                 }
                             },
                         ) {
@@ -171,9 +168,11 @@ fun Account(s: State, vm: TravelViewModel, mode: String) {
                             if (mobile) id.matches(Regex("[6-9][0-9]{9}"))
                             else id.contains('@') && secret.isNotBlank(),
                     ) {
-                        if (mobile) vm.send(id, getSmsRetrieverHash(context))
-                        else vm.login(id, secret, false)
-                        secret = ""
+                        if (mobile) vm.send(id, appHash)
+                        else {
+                            vm.login(id, secret, false)
+                            secret = ""
+                        }
                     }
                     TextButton(
                         {
@@ -284,7 +283,9 @@ private fun TicketBody(t: Trip, s: State, vm: TravelViewModel) {
         Modifier.verticalScroll(rememberScrollState()).padding(gap),
         verticalArrangement = Arrangement.spacedBy(gap),
     ) {
-        if (t.needsUpdates) {
+        if (s.cached) {
+            Note("Saved copy • Refresh for current ticket and refund details.")
+        } else if (t.needsUpdates) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Note(
                 when {
@@ -292,6 +293,10 @@ private fun TicketBody(t: Trip, s: State, vm: TravelViewModel) {
                         "Checking payment automatically. If debited, wait for confirmation before paying again."
                     t.awaitingOperator ->
                         "Payment received. Waiting for the operator to confirm your seats."
+                    t.status == "CANCELLATION_REQUESTED" ->
+                        "Cancellation requested. Wait for the operator before making another booking."
+                    t.status == "REFUND_PENDING" ->
+                        "Refund in progress. Check the amount and destination below."
                     else -> "Checking for updates automatically…"
                 }
             )
@@ -306,7 +311,11 @@ private fun TicketBody(t: Trip, s: State, vm: TravelViewModel) {
             AddTripToCalendar(t)
         t.refunds.forEach {
             Panel {
-                Title("Refund   ₹${it.amount.content}")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.AccountBalanceWallet, null, tint = colors.primary)
+                    Spacer(Modifier.width(10.dp))
+                    Title("Refund   ₹${it.amount.content}")
+                }
                 Text(
                     it.status.replace('_', ' ') +
                         "  •  " +
@@ -348,7 +357,7 @@ private fun TicketBody(t: Trip, s: State, vm: TravelViewModel) {
                 Title(if (q.IsCancellable) "Cancel entire ticket?" else "Cancellation unavailable")
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (q.IsCancellable) {
                         if (seatsSummary.isNotBlank()) {
                             Text("All seats on this ticket ($seatsSummary) will be cancelled.")
@@ -387,29 +396,108 @@ private fun TicketBody(t: Trip, s: State, vm: TravelViewModel) {
 }
 
 @Composable
-fun Help(vm: TravelViewModel) {
+fun Help(s: State, vm: TravelViewModel) {
+    var compose by rememberSaveable(s.signed) { mutableStateOf(false) }
+    var category by rememberSaveable { mutableStateOf("BOOKING") }
+    var email by remember(s.signed) { mutableStateOf("") }
+    val thread = s.thread
+    var message by remember(thread?.id, thread?.replies?.size, s.receipt) { mutableStateOf("") }
+    val writing = compose || thread != null
+    fun close() {
+        compose = false
+        message = ""
+        email = ""
+        vm.closeRequest()
+    }
+    androidx.activity.compose.BackHandler(writing && !s.busy) { close() }
     Column(
-        Modifier.verticalScroll(rememberScrollState()).padding(gap),
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(gap),
         verticalArrangement = Arrangement.spacedBy(gap),
     ) {
-        Panel {
-            Title("Paid but waiting for a ticket?")
-            Text(
-                "Open the booking and check its latest status. Keep your payment reference and avoid paying again while confirmation is pending."
-            )
+        if (writing) {
+            TextButton({ close() }, enabled = !s.busy) { Text("Back to help") }
+            if (s.receipt != null) {
+                Panel {
+                    Title("Request received")
+                    Text(s.receipt)
+                    Note("Keep this reference for follow-up.")
+                    Action("Done") { close() }
+                }
+                return@Column
+            }
+            if (thread != null) {
+                Panel {
+                    Title(thread.subject)
+                    Note("${thread.ticketNumber} • ${thread.status}")
+                    Text(thread.description)
+                    thread.replies.forEach {
+                        HorizontalDivider()
+                        Note(if (it.authorType == "CUSTOMER") "You" else "AiBus support")
+                        Text(it.message)
+                    }
+                }
+                if (thread.status == "CLOSED") return@Column
+            }
+            Panel {
+                if (thread == null) {
+                    Title("What do you need help with?")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("BOOKING", "PAYMENT", "REFUND", "CANCELLATION", "ACCOUNT", "OTHER").forEach { item ->
+                            FilterChip(category == item, { category = item }, {
+                                Text(item.lowercase().replaceFirstChar { it.uppercase() })
+                            })
+                        }
+                    }
+                    if (!s.signed) Field("Contact email", email, KeyboardType.Email) { email = it.trim().take(254) }
+                }
+                OutlinedTextField(
+                    value = message,
+                    onValueChange = { message = it.take(2000) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !s.busy,
+                    minLines = 4,
+                    maxLines = 8,
+                    label = { Text(if (thread == null) "Describe the issue" else "Your reply") },
+                    supportingText = { Text("${message.length} / 2000") },
+                )
+                Note("Include your booking reference if relevant. Never share OTPs, passwords or card numbers.")
+                Action(if (thread == null) "Send request" else "Send reply",
+                    !s.busy && message.trim().length >= (if (thread == null) 10 else 2) &&
+                        (s.signed || android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches())) {
+                    vm.contactSupport(category, message, email)
+                }
+            }
+        } else {
+            Title("How can we help?")
+            Panel {
+                listOf(
+                    "Paid but waiting for a ticket?" to "Check the latest booking status. If money was debited, avoid paying again while confirmation is pending.",
+                    "Cancellations and refunds" to "Open your confirmed ticket to review the fee and refund quote. Each payment method has a separate refund status.",
+                    "Can’t find a trip?" to "Use Search ticket in My bookings. Guests can enter their booking reference and the phone or email used at checkout.",
+                ).forEach { (question, answer) ->
+                    var expanded by rememberSaveable { mutableStateOf(false) }
+                    Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(question, Modifier.weight(1f))
+                        Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            if (expanded) "Collapse" else "Expand")
+                    }
+                    AnimatedVisibility(expanded) { Text(answer, color = colors.onSurfaceVariant) }
+                }
+                Action("View bookings") { vm.go(Page.Trips) }
+            }
+            OutlinedButton({ vm.closeRequest(); compose = true }, Modifier.fillMaxWidth(), enabled = !s.busy) {
+                Text("Contact support")
+            }
+            if (s.signed) {
+                TextButton(vm::requests, enabled = !s.busy) { Text("My support requests") }
+                s.requests.forEach { request ->
+                    Panel(Modifier.clickable(enabled = !s.busy) { vm.request(request.id) }) {
+                        Title(request.subject)
+                        Note("${request.ticketNumber} • ${request.status}")
+                    }
+                }
+            }
         }
-        Panel {
-            Title("Cancellations and refunds")
-            Text(
-                "Open a confirmed trip and review the operator’s fee and refund quote before cancelling. Refund status updates automatically on the ticket."
-            )
-        }
-        Panel {
-            Title("Can’t find a trip?")
-            Text(
-                "Use the account you booked with. Guest trips are available when signed out on the original device."
-            )
-        }
-        Action("View bookings") { vm.go(Page.Trips) }
     }
 }

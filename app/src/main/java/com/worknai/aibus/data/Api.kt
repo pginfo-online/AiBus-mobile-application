@@ -10,7 +10,35 @@ data class Envelope<T>(private val success: Boolean, private val data: T? = null
     fun value(): T = checkNotNull(data.takeIf { success })
 }
 
+@Serializable
+data class SupportReply(val authorType: String, val message: String)
+
+@Serializable
+data class SupportRequest(
+    val id: String,
+    val ticketNumber: String,
+    val subject: String,
+    val description: String,
+    val status: String,
+    val replies: List<SupportReply> = emptyList(),
+)
+
 interface Api {
+    @POST("bookings/lookup")
+    suspend fun lookup(@Body body: Map<String, String>): Envelope<Trip>
+
+    @POST("support/tickets")
+    suspend fun createRequest(@Body body: Map<String, String>): Envelope<SupportRequest>
+
+    @GET("support/tickets")
+    suspend fun requests(): Envelope<List<SupportRequest>>
+
+    @GET("support/tickets/{id}")
+    suspend fun request(@Path("id") id: String): Envelope<SupportRequest>
+
+    @POST("support/tickets/{id}/reply")
+    suspend fun reply(@Path("id") id: String, @Body body: Map<String, String>): Envelope<SupportReply>
+
     @GET("cities") suspend fun cities(@Query("q") q: String): Envelope<List<City>>
 
     @GET("search") suspend fun search(@QueryMap query: Map<String, String>): Envelope<Results>

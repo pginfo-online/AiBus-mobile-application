@@ -39,7 +39,7 @@ private val dateFormat = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLIS
 fun Home(s: State, vm: TravelViewModel, offers: com.worknai.aibus.feature.offers.OffersViewModel) {
     var explainWomen by rememberSaveable { mutableStateOf(false) }
     var calendar by rememberSaveable { mutableStateOf(false) }
-    val today = remember { today() }
+    val today = today()
     val haptics = LocalHapticFeedback.current
     var swapTurns by rememberSaveable { mutableIntStateOf(0) }
     val swapRotation by
@@ -52,45 +52,12 @@ fun Home(s: State, vm: TravelViewModel, offers: com.worknai.aibus.feature.offers
         Modifier.verticalScroll(rememberScrollState()).padding(gap),
         verticalArrangement = Arrangement.spacedBy(gap),
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            listOf(
-                    Triple("Bus", Icons.Outlined.DirectionsBus, Page.Origin),
-                    Triple("Tickets", Icons.Outlined.ConfirmationNumber, Page.Trips),
-                    Triple("Deals", Icons.Outlined.LocalOffer, Page.Offers),
-                    Triple("Support", Icons.Outlined.SupportAgent, Page.Help),
-                )
-                .forEach { (label, icon, dest) ->
-                    Surface(
-                        onClick = { vm.go(dest) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        shadowElevation = 3.dp,
-                    ) {
-                        Column(
-                            Modifier.padding(vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Icon(
-                                icon,
-                                null,
-                                Modifier.size(32.dp),
-                                tint = if (dest == Page.Origin) colors.primary else colors.onSurface,
-                            )
-                            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        }
-                    }
-                }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Where are you going?", fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold)
+            Note("Search bus routes across India")
         }
-        Text("Book bus tickets", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Column(Modifier.background(Color(0xff18377d), curves)) {
-            Text(
-                "Search routes across India",
-                Modifier.align(Alignment.CenterHorizontally).padding(vertical = 5.dp),
-                fontSize = 13.sp,
-                color = Color.White,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Surface(shape = curves, border = BorderStroke(1.dp, colors.outline)) {
+        Column {
+            Surface(shape = curves, border = BorderStroke(1.dp, colors.outlineVariant), shadowElevation = 2.dp) {
                 Column {
                     Box {
                         Column {
@@ -128,8 +95,8 @@ fun Home(s: State, vm: TravelViewModel, offers: com.worknai.aibus.feature.offers
                             Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
                             colors =
                                 IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = colors.onSurface,
-                                    contentColor = colors.surface,
+                                    containerColor = colors.primaryContainer,
+                                    contentColor = colors.onPrimaryContainer,
                                 ),
                         ) {
                             Icon(
@@ -139,12 +106,13 @@ fun Home(s: State, vm: TravelViewModel, offers: com.worknai.aibus.feature.offers
                             )
                         }
                     }
-                    Row(
+                    FlowRow(
                         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Row(
-                            Modifier.weight(1f).clickable { calendar = true }.heightIn(min = 52.dp),
+                            Modifier.widthIn(min = 138.dp).weight(1f).clickable { calendar = true }.heightIn(min = 52.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(

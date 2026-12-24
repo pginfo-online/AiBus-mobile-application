@@ -16,7 +16,7 @@ android {
         applicationId = "com.worknai.aibus"
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
+        versionCode = 7
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -26,8 +26,21 @@ android {
         debug {
             val usb = providers.gradleProperty("AIBUS_USB_UAT").orNull == "true"
             applicationIdSuffix = if (usb) ".uat" else ".debug"
-            val endpoint = if (usb) "http://127.0.0.1:4187/api/v1/" else "https://api.aibus.store/api/v1/"
+            val endpoint = if (usb) {
+                "http://127.0.0.1:4187/api/v1/"
+            } else {
+                providers.gradleProperty("AIBUS_API")
+                    .orElse("https://api.aibus.store/api/v1/")
+                    .get()
+            }
+            val cfEnv = providers.gradleProperty("AIBUS_CASHFREE_ENV")
+                .orElse(if (usb) "sandbox" else "auto")
+                .get()
+            require(cfEnv in setOf("sandbox", "production", "auto")) {
+                "AIBUS_CASHFREE_ENV must be sandbox, production, or auto"
+            }
             buildConfigField("String", "API", "\"$endpoint\"")
+            buildConfigField("String", "CASHFREE_ENV", "\"$cfEnv\"")
         }
         release {
             val url = providers.gradleProperty("AIBUS_API")
@@ -35,6 +48,7 @@ android {
                 .get()
             require(url.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]+)?/api/v1/")))
             buildConfigField("String", "API", "\"$url\"")
+            buildConfigField("String", "CASHFREE_ENV", "\"production\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -58,7 +72,7 @@ dependencies {
     implementation(libs.retrofit)
     implementation(libs.converter)
     implementation(libs.json)
-    implementation(libs.razorpay)
+    implementation(libs.cashfree)
     implementation(libs.hilt)
     ksp(libs.daggerCompiler)
     implementation(libs.room)

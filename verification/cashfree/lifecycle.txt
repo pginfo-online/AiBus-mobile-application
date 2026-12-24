@@ -1,0 +1,15 @@
+
+com.worknai.aibus.BookingJourneyTest:.
+
+Time: 216.788
+
+OK (1 test)
+
+
+Held 210
+Submitted sandbox payment
+Payment verified
+Confirmed with PNR and ticket
+Cancellation submitted
+Cashfree refund settled 210
+Concurrent verification and webhook replay credited exactly once

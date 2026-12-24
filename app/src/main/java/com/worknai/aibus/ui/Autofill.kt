@@ -134,11 +134,15 @@ fun rememberPhoneNumberHintLauncher(onPhonePicked: (String) -> Unit): () -> Unit
 }
 
 /**
- * Listens for incoming OTP SMS via both SMS Retriever (zero-tap when app hash matches)
- * and SMS User Consent API (1-tap OS sheet fallback).
+ * Listens for incoming OTP SMS via SMS Retriever (zero-tap when app hash is available),
+ * falling back to SMS User Consent (1-tap OS sheet) if Retriever cannot register or hash is absent.
  */
 @Composable
-fun SmsOtpAutofillEffect(active: Boolean, onOtpReceived: (String) -> Unit) {
+fun SmsOtpAutofillEffect(
+    active: Boolean,
+    preferRetriever: Boolean = true,
+    onOtpReceived: (String) -> Unit,
+) {
     val context = LocalContext.current
     val callback by rememberUpdatedState(onOtpReceived)
 
@@ -150,13 +154,19 @@ fun SmsOtpAutofillEffect(active: Boolean, onOtpReceived: (String) -> Unit) {
             }
         }
 
-    DisposableEffect(active, context) {
+    DisposableEffect(active, preferRetriever, context) {
         if (!active) return@DisposableEffect onDispose {}
 
         val client = SmsRetriever.getClient(context)
         runCatching {
-            client.startSmsRetriever()
-            client.startSmsUserConsent(null)
+            if (preferRetriever) {
+                // Do not start both simultaneously: calling startSmsUserConsent overrides startSmsRetriever.
+                client.startSmsRetriever().addOnFailureListener {
+                    runCatching { client.startSmsUserConsent(null) }
+                }
+            } else {
+                client.startSmsUserConsent(null)
+            }
         }
 
         val receiver = object : BroadcastReceiver() {

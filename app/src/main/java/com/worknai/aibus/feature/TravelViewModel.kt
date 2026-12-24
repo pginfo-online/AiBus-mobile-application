@@ -3,6 +3,7 @@ package com.worknai.aibus.feature
 import androidx.lifecycle.*
 import com.worknai.aibus.BuildConfig
 import com.worknai.aibus.data.Repository
+import com.worknai.aibus.data.SupportRequest
 import com.worknai.aibus.domain.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.IOException
@@ -77,8 +78,11 @@ data class State(
     val coupon: String = "",
     val hold: Hold? = null,
     val signed: Boolean = false,
+    val requests: List<SupportRequest> = emptyList(),
+    val thread: SupportRequest? = null,
+    val receipt: String? = null,
     val otpPhone: String? = null,
-    val otpCooldownSeconds: Int = 0,
+    val otpRetryAt: Long = 0L,
     val testCode: String? = null,
     val balance: String? = null,
     val trips: List<Trip> = emptyList(),
@@ -112,7 +116,7 @@ data class State(
             selected.isNotEmpty() &&
                 selected.all { riders[it.seat_no]?.valid(it) == true } &&
                 phone.matches(Regex("[6-9][0-9]{9}")) &&
-                email.matches(Regex("[^@\\s]+@[^@\\s]+\\.[^@\\s]+"))
+                email.matches(Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"))
 
     fun reservation(): Reservation {
         require(validForm)
@@ -146,7 +150,7 @@ data class State(
 sealed interface Effect {
     data class Open(val page: Page, val reset: Boolean = false) : Effect
 
-    data class Pay(val options: String) : Effect
+    data class Pay(val options: Payment) : Effect
 }
 
 private fun extractServerErrorMessage(e: HttpException): String? =
@@ -166,7 +170,8 @@ fun errorText(e: Exception, write: Boolean): String =
             "Outcome pending. Check your bookings before trying again."
         e is HttpException && e.code() == 429 ->
             extractServerErrorMessage(e) ?: "Too many requests. Wait a minute before trying again."
-        e is HttpException && e.code() == 401 -> "Sign in again or check your credentials."
+        e is HttpException && e.code() == 401 ->
+            extractServerErrorMessage(e) ?: "Sign in again or check your credentials."
         e is HttpException && e.code() in 400..499 ->
             extractServerErrorMessage(e)
                 ?: when (e.code()) {
@@ -176,6 +181,8 @@ fun errorText(e: Exception, write: Boolean): String =
                 }
         write -> "Outcome pending. Check your bookings before trying again."
         e is IOException -> "Can’t reach AiBus. Check your connection and retry."
+        e is HttpException && e.code() in 500..599 ->
+            extractServerErrorMessage(e) ?: "Couldn’t load this information. Please try again."
         else -> "Couldn’t load this information. Please try again."
     }
 
@@ -192,6 +199,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                         ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
                         ?.coerceAtLeast(today()) ?: today(),
                 otpPhone = saved.get<String>("otpPhone"),
+                otpRetryAt = saved.get<Long>("otpRetryAt") ?: 0L,
                 initializing = true,
             )
         )
@@ -574,7 +582,10 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
             change {
                 copy(
                     trip = result.booking,
-                    resumableId = null,
+                    resumableId =
+                        result.booking.id.takeIf {
+                            result.paymentIntent != null && result.booking.status == "PAYMENT_PENDING"
+                        },
                     preferredCode = "",
                     coupon = "",
                     discount = null,
@@ -589,19 +600,19 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
             }
             open(Page.Ticket, true)
             if (result.booking.status in listOf("HELD", "PAYMENT_PENDING"))
-                result.paymentIntent?.let { events.send(Effect.Pay(it.sdkPayload.toString())) }
+                result.paymentIntent?.let { events.send(Effect.Pay(it)) }
         }
     }
 
     fun resumePayment() =
         runTask(true) {
             val p = repo.pending()?.takeIf { it.bookingId == s.trip?.id } ?: return@runTask
-            if (repo.signedIn) repo.verify(p.bookingId)
+            repo.verify(p.bookingId)
             val latest = repo.trip(p.bookingId)
             changeTrip(latest)
             if (latest.status == "PAYMENT_PENDING") {
                 val order = repo.resume(p)
-                events.send(Effect.Pay(order.sdkPayload.toString()))
+                events.send(Effect.Pay(order))
             }
         }
 
@@ -657,8 +668,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                     if (s.busy || s.quote != null || s.trip?.id != initial.id) continue
                     try {
                         if (
-                            attempt in listOf(0, 5, 10) &&
-                                repo.signedIn &&
+                            (attempt < 6 || attempt % 3 == 0) &&
                                 s.trip?.status == "PAYMENT_PENDING"
                         ) {
                             try {
@@ -697,25 +707,76 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
             }
         }
 
-    fun paymentResult(payment: String?, signature: String?, order: String? = null) {
+    fun paymentLaunchFailed(orderId: String, reason: String?) {
         viewModelScope.launch(Dispatchers.IO) {
             initJob.join()
+            val pending = repo.pending()?.takeIf { it.orderId == orderId }
+            val id = pending?.bookingId ?: s.trip?.id
+            val detail =
+                reason?.trim()?.takeIf { it.isNotBlank() && it.length <= 160 }
+                    ?: "Could not open Cashfree checkout. Tap Resume original payment to try again."
+            if (id != null) {
+                runCatching { repo.trip(id) }.getOrNull()?.let { latest ->
+                    if (s.trip == null || s.trip?.id == id) changeTrip(latest)
+                }
+            }
+            change { copy(busy = false, writing = false, message = detail) }
+        }
+    }
+
+    fun paymentResult(
+        orderId: String?,
+        interrupted: Boolean,
+        errorMessage: String? = null,
+        errorCode: String? = null,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            initJob.join()
+            val cleanOrder = orderId?.trim()?.takeIf { it.isNotEmpty() }
+            val pending =
+                repo.pending()?.takeIf { cleanOrder == null || it.orderId == cleanOrder }
+                    ?: return@launch
+            val id = pending.bookingId
+            var waited = 0
+            while (s.writing && waited < 20) {
+                delay(100)
+                waited++
+            }
+            if (s.writing) return@launch
             change { copy(busy = true, writing = true, message = null) }
             try {
-                val pending = repo.pending() ?: return@launch
-                if (order != null && order != pending.orderId) return@launch
-                val id = pending.bookingId
-                if (payment != null && signature != null) {
-                    try {
-                        repo.verify(id, payment, signature)
-                    } catch (_: Exception) {
-                        ensureActive()
-                    }
+                // SDK callbacks are hints. Only the server can decide whether money moved.
+                try {
+                    repo.verify(id)
+                } catch (_: Exception) {
+                    ensureActive()
                 }
                 val latest = repo.trip(id)
-                if (s.trip?.id == id) changeTrip(latest)
-                if (s.trip?.id == id && latest.status == "PAYMENT_PENDING" && payment == null)
-                    change { copy(message = "Checkout interrupted. Checking your original order…") }
+                if (s.trip == null || s.trip?.id == id) changeTrip(latest)
+                if ((s.trip == null || s.trip?.id == id) &&
+                    latest.status == "PAYMENT_PENDING" &&
+                    interrupted
+                ) {
+                    val userDropped =
+                        errorCode.equals("payment_aborted", ignoreCase = true) ||
+                            errorCode.equals("action_cancelled", ignoreCase = true) ||
+                            errorMessage?.contains("abort", ignoreCase = true) == true ||
+                            errorMessage?.contains("cancel", ignoreCase = true) == true
+                    val untrustedInstallSource =
+                        errorMessage?.contains("trusted source", ignoreCase = true) == true ||
+                            errorMessage?.contains("whitelisted app store", ignoreCase = true) == true ||
+                            errorMessage?.contains("play store", ignoreCase = true) == true
+                    val hint =
+                        when {
+                            userDropped -> "Checkout closed before completion. Tap Resume original payment or check status."
+                            untrustedInstallSource ->
+                                "Cashfree production blocked this USB/ADB build (not installed from Google Play Store). Install via Play Store or test with a sandbox backend."
+                            !errorMessage.isNullOrBlank() && errorMessage.length <= 160 ->
+                                "$errorMessage Tap Resume original payment or check status."
+                            else -> "Checkout interrupted. Tap Resume original payment or check status."
+                        }
+                    change { copy(message = hint) }
+                }
             } catch (c: CancellationException) {
                 throw c
             } catch (e: Exception) {
@@ -817,11 +878,13 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
     fun send(phone: String, appHash: String? = null) = runTask {
         val result = repo.send(phone, appHash)
         val cooldown = result["resendCooldownSeconds"]?.jsonPrimitive?.intOrNull ?: 30
+        val retryAt = android.os.SystemClock.elapsedRealtime() + cooldown.coerceIn(0, 3600) * 1000L
+        saved["otpRetryAt"] = retryAt
         saved["otpPhone"] = phone
         change {
             copy(
                 otpPhone = phone,
-                otpCooldownSeconds = cooldown,
+                otpRetryAt = retryAt,
                 testCode =
                     if (BuildConfig.DEBUG) result["debugOtp"]?.jsonPrimitive?.contentOrNull
                     else null,
@@ -830,18 +893,20 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
     }
 
     fun editPhone() {
+        saved.remove<Long>("otpRetryAt")
         saved.remove<String>("otpPhone")
-        change { copy(otpPhone = null, otpCooldownSeconds = 0, testCode = null, message = null) }
+        change { copy(otpPhone = null, otpRetryAt = 0L, testCode = null, message = null) }
     }
 
     fun login(id: String, secret: String, otp: Boolean) = runTask {
         repo.login(id, secret, otp)
+        saved.remove<Long>("otpRetryAt")
         saved.remove<String>("otpPhone")
         change {
             copy(
                 signed = true,
                 otpPhone = null,
-                otpCooldownSeconds = 0,
+                otpRetryAt = 0L,
                 testCode = null,
                 trips = emptyList(),
                 trip = null,
@@ -889,7 +954,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
         val resumable = if (live && item.status == "PAYMENT_PENDING") {
             repo.pending()?.takeIf { pending ->
                 pending.bookingId == item.id && item.payments.any {
-                    it.status == "PENDING" && it.gateway == "RAZORPAY" &&
+                    it.status == "PENDING" && it.gateway == "CASHFREE" &&
                         it.merchantTxnId == pending.merchantTxnId && it.gatewayOrderId == pending.orderId
                 }
             }?.bookingId
@@ -920,8 +985,42 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
         }
     }
 
-    fun lookup(number: String) = runTask {
-        val result = repo.lookup(number.trim())
+    fun requests() = runTask {
+        val rows = repo.requests()
+        change { copy(requests = rows, thread = null, receipt = null) }
+    }
+
+    fun request(id: String) = runTask {
+        val detail = repo.request(id)
+        change { copy(thread = detail, receipt = null) }
+    }
+
+    fun closeRequest() = change { copy(thread = null, receipt = null) }
+
+    fun contactSupport(category: String, description: String, email: String) {
+        if (s.busy) return
+        val detail = s.thread
+        runTask(write = true, trackOutcome = false) {
+            try {
+                if (detail == null) {
+                    val created = repo.createRequest(category, description, email)
+                    change { copy(receipt = created.ticketNumber,
+                        requests = if (signed) listOf(created) + requests else emptyList()) }
+                } else {
+                    val reply = repo.reply(detail.id, description)
+                    change { copy(thread = detail.copy(replies = detail.replies + reply, status = "OPEN")) }
+                }
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                change { copy(message = if (e is IOException)
+                    "Delivery is uncertain. Check your requests before sending again."
+                    else errorText(e, false), signed = repo.signedIn) }
+            }
+        }
+    }
+
+    fun lookup(number: String, contact: String = "") = runTask {
+        val result = repo.lookup(number.trim(), contact.trim())
         currentCoroutineContext().ensureActive()
         changeTrip(result)
         open(Page.Ticket)
@@ -934,7 +1033,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
         }
         runTask {
             val id = s.trip?.id ?: repo.recover() ?: return@runTask
-            if (repo.signedIn && repo.pending()?.bookingId == id) {
+            if (repo.pending()?.bookingId == id) {
                 try {
                     repo.verify(id)
                 } catch (_: Exception) {

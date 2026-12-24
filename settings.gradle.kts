@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "AiBus"
+rootProject.name = "Aibus"
 include(":app")

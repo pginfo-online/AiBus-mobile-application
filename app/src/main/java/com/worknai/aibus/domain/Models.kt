@@ -162,7 +162,7 @@ data class Reservation(
         put("passengers", Json.encodeToJsonElement(passengers))
         put("useWallet", useWallet)
         if (coupon.isNotBlank()) put("couponCode", coupon)
-        put("gateway", "RAZORPAY")
+        put("gateway", "CASHFREE")
     }
 }
 
@@ -220,7 +220,43 @@ data class Trip(
 data class Payment(
     val merchantTxnId: String,
     val gatewayOrderId: String,
-    val sdkPayload: JsonObject,
+    val gateway: String,
+    val sdkPayload: CashfreeSession,
+) {
+    fun validatedSession(sandbox: Boolean): CashfreeSession =
+        validatedSession(if (sandbox) "sandbox" else "production")
+
+    fun validatedSession(expectedEnvironment: String? = null): CashfreeSession {
+        require(gateway == "CASHFREE" && merchantTxnId.isNotBlank()) {
+            "Unsupported payment gateway or missing transaction ID."
+        }
+        require(merchantTxnId == gatewayOrderId && gatewayOrderId == sdkPayload.orderId) {
+            "Payment order mismatch."
+        }
+        require(sdkPayload.paymentSessionId.isNotBlank()) {
+            "Cashfree payment session ID is missing."
+        }
+        require(sdkPayload.environment in setOf("sandbox", "production")) {
+            "Unsupported Cashfree environment."
+        }
+        val expected = expectedEnvironment?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        require(expected == null || expected in setOf("auto", "sandbox", "production")) {
+            "Invalid expected Cashfree environment: $expectedEnvironment"
+        }
+        if (expected == "sandbox" || expected == "production") {
+            require(sdkPayload.environment == expected) {
+                "Cashfree environment mismatch: expected $expected, got ${sdkPayload.environment}."
+            }
+        }
+        return sdkPayload
+    }
+}
+
+@Serializable
+data class CashfreeSession(
+    val orderId: String,
+    val paymentSessionId: String,
+    val environment: String,
 )
 
 @Serializable data class Session(val booking: Trip, val paymentIntent: Payment? = null)
@@ -240,8 +276,6 @@ data class Verification(
     val bookingId: String,
     val merchantTxnId: String,
     val gatewayOrderId: String,
-    val gatewayPaymentId: String? = null,
-    val gatewaySignature: String? = null,
 )
 
 @Serializable

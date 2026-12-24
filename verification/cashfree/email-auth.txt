@@ -1,0 +1,5 @@
+register 201
+login 200
+refresh 200
+logout 200
+refresh 401

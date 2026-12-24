@@ -30,7 +30,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.compose.*
-import com.razorpay.*
+import com.cashfree.pg.api.CFPaymentGatewayService
+import com.cashfree.pg.core.api.CFSession
+import com.cashfree.pg.core.api.callback.CFCheckoutResponseCallback
+import com.cashfree.pg.core.api.utils.CFErrorResponse
+import com.cashfree.pg.core.api.webcheckout.CFWebCheckoutPayment
 import com.worknai.aibus.domain.*
 import com.worknai.aibus.feature.*
 import com.worknai.aibus.feature.bus.*
@@ -38,44 +42,65 @@ import com.worknai.aibus.feature.offers.*
 import com.worknai.aibus.feature.trips.*
 import com.worknai.aibus.ui.*
 import dagger.hilt.android.*
-import org.json.JSONObject
+
 
 @HiltAndroidApp class AiBusApp : Application()
 
 @AndroidEntryPoint
-class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
+class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
     private val offers: OffersViewModel by viewModels()
     private val model: TravelViewModel by viewModels()
 
+    private fun cashfreeService(): CFPaymentGatewayService =
+        runCatching { CFPaymentGatewayService.getInstance() }
+            .getOrElse {
+                CFPaymentGatewayService.initialize(applicationContext)
+                CFPaymentGatewayService.getInstance()
+            }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        cashfreeService().setCheckoutCallback(this)
         enableEdgeToEdge()
         setContent {
             val mode by model.theme.collectAsStateWithLifecycle()
             AiTheme(mode) {
                 Root(model, offers, mode) { payload ->
                     try {
-                        val options = JSONObject(payload)
-                        val key = options.getString("key")
-                        require(key.startsWith(if (BuildConfig.DEBUG) "rzp_test_" else "rzp_live_"))
-                        Checkout().apply {
-                            setImage(R.drawable.aibus)
-                            setKeyID(key)
-                            open(this@MainActivity, options)
+                        val data = payload.validatedSession(BuildConfig.CASHFREE_ENV)
+                        val cfEnvironment =
+                            if (data.environment == "sandbox") CFSession.Environment.SANDBOX
+                            else CFSession.Environment.PRODUCTION
+                        val session = CFSession.CFSessionBuilder()
+                            .setEnvironment(cfEnvironment)
+                            .setOrderId(data.orderId)
+                            .setPaymentSessionID(data.paymentSessionId)
+                            .build()
+                        val checkout = CFWebCheckoutPayment.CFWebCheckoutPaymentBuilder()
+                            .setSession(session)
+                            .build()
+                        cashfreeService().apply {
+                            setCheckoutCallback(this@MainActivity)
+                            doPayment(this@MainActivity, checkout)
                         }
-                    } catch (_: Exception) {
-                        model.paymentResult(null, null)
+                    } catch (e: Exception) {
+                        model.paymentLaunchFailed(payload.gatewayOrderId, e.message)
                     }
                 }
             }
         }
     }
 
-    override fun onPaymentSuccess(id: String?, data: PaymentData?) =
-        model.paymentResult(data?.paymentId ?: id, data?.signature, data?.orderId)
+    override fun onPaymentVerify(orderID: String?) =
+        model.paymentResult(orderID, interrupted = false)
 
-    override fun onPaymentError(code: Int, message: String?, data: PaymentData?) =
-        model.paymentResult(null, null)
+    override fun onPaymentFailure(error: CFErrorResponse?, orderID: String?) =
+        model.paymentResult(
+            orderId = orderID,
+            interrupted = true,
+            errorMessage = error?.message,
+            errorCode = error?.code,
+        )
 }
 
 @Composable
@@ -83,7 +108,7 @@ private fun Root(
     vm: TravelViewModel,
     offers: OffersViewModel,
     mode: String,
-    pay: (String) -> Unit,
+    pay: (Payment) -> Unit,
 ) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
@@ -274,8 +299,7 @@ private fun Root(
                                         }
                                     }
                             if (page == Page.Trips) {
-                                if (s.signed)
-                                    IconButton({ ticketSearch = !ticketSearch }) {
+                                IconButton({ ticketSearch = !ticketSearch }) {
                                         Icon(
                                             if (ticketSearch) Icons.Outlined.Close
                                             else Icons.Outlined.Search,
@@ -307,6 +331,14 @@ private fun Root(
                                     Icon(Icons.Outlined.Refresh, "Refresh buses")
                                 }
                         }
+                    val stages = listOf(Page.Seats, Page.Points, Page.Passengers, Page.Review)
+                    val stage = stages.indexOf(page)
+                    if (stage >= 0) {
+                        val progress by androidx.compose.animation.core.animateFloatAsState(
+                            (stage + 1f) / stages.size, tween(280), label = "Booking progress"
+                        )
+                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    }
                     AnimatedVisibility(
                         !isOnline,
                         enter = expandVertically() + fadeIn(),
@@ -383,9 +415,9 @@ private fun Root(
                             },
                             colors =
                                 NavigationBarItemDefaults.colors(
-                                    indicatorColor = colors.surface,
+                                    indicatorColor = colors.primaryContainer,
                                     selectedTextColor = colors.primary,
-                                    selectedIconColor = colors.primary,
+                                    selectedIconColor = colors.onPrimaryContainer,
                                 ),
                         )
                     }
@@ -394,6 +426,7 @@ private fun Root(
         },
     ) { padding ->
         val tabNames = remember { tabs.keys.mapTo(mutableSetOf()) { it.name } }
+        val direction = if (androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
         NavHost(
             nav,
             Page.Home.name,
@@ -406,7 +439,7 @@ private fun Root(
                     fadeIn(tween(200))
                 } else {
                     fadeIn(tween(240)) +
-                        slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 5 }
+                        slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { direction * it / 7 }
                 }
             },
             exitTransition = {
@@ -417,16 +450,18 @@ private fun Root(
                     fadeOut(tween(150))
                 } else {
                     fadeOut(tween(180)) +
-                        slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 }
+                        slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -direction * it / 14 }
                 }
             },
             popEnterTransition = {
-                fadeIn(tween(220)) +
-                    slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 }
+                if (initialState.destination.route in tabNames && targetState.destination.route in tabNames) fadeIn(tween(200))
+                else fadeIn(tween(220)) +
+                    slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -direction * it / 14 }
             },
             popExitTransition = {
-                fadeOut(tween(200)) +
-                    slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 5 }
+                if (initialState.destination.route in tabNames && targetState.destination.route in tabNames) fadeOut(tween(150))
+                else fadeOut(tween(200)) +
+                    slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { direction * it / 7 }
             },
         ) {
             Page.entries.forEach { p ->
@@ -460,7 +495,7 @@ private fun Root(
                                 Page.Personal -> Personal(s, vm)
                                 Page.Trips -> Trips(s, vm, ticketSearch)
                                 Page.Ticket -> Ticket(s, vm)
-                                Page.Help -> Help(vm)
+                                Page.Help -> Help(s, vm)
                             }
                         }
                     }

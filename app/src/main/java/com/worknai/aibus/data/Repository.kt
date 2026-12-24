@@ -6,7 +6,6 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.inject.*
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.*
 import kotlinx.serialization.json.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -30,9 +29,9 @@ class Repository @Inject constructor(private val storage: Storage) {
     val signedIn
         get() = tokens != null
 
-    private val mutex = Mutex()
+    @Volatile private var generation = 0L
     private val refreshLock = Any()
-    private val client by lazy {
+    private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .retryOnConnectionFailure(false)
             .followRedirects(false)
@@ -45,7 +44,12 @@ class Repository @Inject constructor(private val storage: Storage) {
                 val req = chain.request()
                 val builder = req.newBuilder().header("X-Request-ID", UUID.randomUUID().toString())
                 if (!req.url.encodedPath.contains("/auth/"))
-                    tokens?.let { builder.header("Authorization", "Bearer " + it.accessToken) }
+                    synchronized(refreshLock) {
+                        tokens?.let {
+                            builder.tag(SessionGeneration::class.java, SessionGeneration(generation))
+                                .header("Authorization", "Bearer " + it.accessToken)
+                        }
+                    }
                 chain.proceed(builder.build())
             }
             .authenticator { _, response ->
@@ -55,6 +59,7 @@ class Repository @Inject constructor(private val storage: Storage) {
                 if (priorCount >= 2) return@authenticator null
                 val sentAuth = response.request.header("Authorization")
                 synchronized(refreshLock) {
+                    if (response.request.tag(SessionGeneration::class.java)?.value != generation) return@authenticator null
                     val current = tokens ?: return@authenticator null
                     val currentHeader = "Bearer ${current.accessToken}"
                     if (sentAuth != null && sentAuth != currentHeader) {
@@ -66,7 +71,7 @@ class Repository @Inject constructor(private val storage: Storage) {
                     val refreshed: Tokens =
                         runCatching {
                                 runBlocking {
-                                    api.refresh(mapOf("refreshToken" to current.refreshToken))
+                                    refreshApi.refresh(mapOf("refreshToken" to current.refreshToken))
                                         .value()
                                 }
                             }
@@ -85,14 +90,22 @@ class Repository @Inject constructor(private val storage: Storage) {
             }
             .build()
     }
-    private val api: Api by lazy {
+    private data class SessionGeneration(val value: Long)
+
+    // Refresh must have a free dispatcher even if every API call is waiting on a 401.
+    private val refreshApi: Api by lazy {
+        createApi(client.newBuilder().dispatcher(okhttp3.Dispatcher())
+            .authenticator(okhttp3.Authenticator.NONE).build())
+    }
+    private val api by lazy { createApi(client) }
+
+    private fun createApi(client: OkHttpClient): Api =
         Retrofit.Builder()
             .baseUrl(BuildConfig.API)
             .client(client)
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
             .create(Api::class.java)
-    }
 
     // Events are wake-ups only. Fetch the authorized booking before updating the UI.
     fun listen(id: String, status: String, wake: () -> Unit): okhttp3.Call {
@@ -169,7 +182,7 @@ class Repository @Inject constructor(private val storage: Storage) {
     // GET only. Never replay a hold, checkout, verification or cancellation.
     private suspend fun <T> read(request: suspend () -> T): T {
         try {
-            return authenticatedRead(request)
+            return request()
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
             if (
@@ -179,25 +192,6 @@ class Repository @Inject constructor(private val storage: Storage) {
                 throw error
             if (error is javax.net.ssl.SSLException) throw error
             delay(kotlin.random.Random.nextLong(250, 600))
-            return authenticatedRead(request)
-        }
-    }
-
-    private suspend fun <T> authenticatedRead(request: suspend () -> T): T {
-        val before = tokens
-        try {
-            return request()
-        } catch (e: HttpException) {
-            if (e.code() != 401 || before == null) throw e
-            mutex.withLock {
-                if (before == tokens)
-                    try {
-                        session(api.refresh(mapOf("refreshToken" to before.refreshToken)).value())
-                    } catch (error: HttpException) {
-                        if (error.code() in listOf(401, 403)) session(null)
-                        throw error
-                    }
-            }
             return request()
         }
     }
@@ -214,17 +208,20 @@ class Repository @Inject constructor(private val storage: Storage) {
         val result =
             if (otp) api.login(mapOf("phone" to id, "otp" to secret))
             else api.password(mapOf("email" to id, "password" to secret))
-        storage.write("accountTrips", null)
-        session(result.value().tokens)
+        val next = result.value().tokens
+        synchronized(refreshLock) {
+            generation++
+            storage.write("accountTrips", null)
+            session(next)
+        }
     }
 
     suspend fun logout() {
-        try {
-            tokens?.let { api.logout(mapOf("refreshToken" to it.refreshToken)) }
-        } finally {
-            session(null)
-            storage.write("accountTrips", null)
+        val previous = synchronized(refreshLock) {
+            generation++
+            tokens.also { session(null) }
         }
+        previous?.let { api.logout(mapOf("refreshToken" to it.refreshToken)) }
     }
 
     suspend fun offers(page: Int = 1, type: String? = null) = read { api.offers(page, type) }
@@ -241,7 +238,11 @@ class Repository @Inject constructor(private val storage: Storage) {
             put("toCityId", route.to.providerCityId)
         }
         return api.validate(body).value().also {
-            check(it.valid && it.coupon.code == code && it.originalFare == fare)
+            check(
+                it.valid &&
+                    it.coupon.code.equals(code, ignoreCase = true) &&
+                    kotlin.math.round(it.originalFare * 100) == kotlin.math.round(fare * 100)
+            )
         }
     }
 
@@ -255,7 +256,29 @@ class Repository @Inject constructor(private val storage: Storage) {
         check(api.removePassenger(id).value()["id"]?.jsonPrimitive?.content == id)
     }
 
-    suspend fun lookup(number: String): Trip {
+    suspend fun requests() = read { api.requests().value() }
+
+    suspend fun request(id: String) = read { api.request(id).value() }
+
+    suspend fun reply(id: String, message: String) =
+        api.reply(id, mapOf("message" to message.trim())).value()
+
+    suspend fun createRequest(category: String, description: String, email: String) =
+        api.createRequest(buildMap {
+            put("category", category)
+            put("subject", category.lowercase().replaceFirstChar { it.uppercase() } + " enquiry")
+            put("description", description.trim())
+            if (!signedIn) put("contactEmail", email.trim())
+        }).value()
+
+    suspend fun lookup(number: String, contact: String): Trip {
+        if (!signedIn) {
+            val found = api.lookup(mapOf("identifier" to number, "contact" to contact)).value()
+            // Confirm device access before persisting a guest booking reference.
+            val current = trip(found.id)
+            if (!signedIn) storage.write("guest", json.encodeToString((listOf(current.id) + guestIds()).distinct()))
+            return current
+        }
         check(signedIn)
         val issued = read { api.byNumber(number).value() }
         check(issued.bookingId == issued.booking.id)
@@ -384,7 +407,7 @@ class Repository @Inject constructor(private val storage: Storage) {
                 json.encodeToString((listOf(result.booking.id) + guestIds()).distinct()),
             )
         result.paymentIntent?.let {
-            check(it.sdkPayload["order_id"]?.jsonPrimitive?.content == it.gatewayOrderId)
+            check(it.gateway == "CASHFREE" && it.gatewayOrderId == it.merchantTxnId)
             storage.write(
                 pendingKey,
                 json.encodeToString(Pending(result.booking.id, it.merchantTxnId, it.gatewayOrderId)),
@@ -423,19 +446,17 @@ class Repository @Inject constructor(private val storage: Storage) {
         check(
             intent.merchantTxnId == p.merchantTxnId &&
                 intent.gatewayOrderId == p.orderId &&
-                intent.sdkPayload["order_id"]?.jsonPrimitive?.content == p.orderId
+                intent.gateway == "CASHFREE"
         )
         return intent
     }
 
     suspend fun verify(
         id: String,
-        payment: String? = null,
-        signature: String? = null,
         key: String = UUID.randomUUID().toString(),
     ) {
         val p = pending()?.takeIf { it.bookingId == id } ?: return
-        api.verify(key, Verification(id, p.merchantTxnId, p.orderId, payment, signature)).value()
+        api.verify(key, Verification(id, p.merchantTxnId, p.orderId)).value()
     }
 
     suspend fun trip(id: String): Trip {
@@ -445,7 +466,7 @@ class Repository @Inject constructor(private val storage: Storage) {
         // If checkout returned after process death, recover only the exact server order.
         if (trip.status == "PAYMENT_PENDING" && pending() == null) {
             val order =
-                trip.payments.singleOrNull { it.gateway == "RAZORPAY" && it.status == "PENDING" }
+                trip.payments.singleOrNull { it.gateway == "CASHFREE" && it.status == "PENDING" }
             if (
                 order != null &&
                     !order.gatewayOrderId.isNullOrBlank() &&
@@ -506,12 +527,30 @@ class Repository @Inject constructor(private val storage: Storage) {
 
     private suspend fun fetchHistory(cursor: String?, filter: TripFilter): History {
         if (signedIn) return read { api.history(cursor, filter.query).value() }
-        val ids = guestIds().drop(cursor?.toIntOrNull() ?: 0)
-        val next = (cursor?.toIntOrNull() ?: 0) + 10
-        return History(
-            ids.take(10).map { trip(it) }.filter { filter.accepts(it) },
-            if (ids.size > 10) next.toString() else null,
-        )
+        val ids = guestIds()
+        var next = (cursor?.toIntOrNull() ?: 0).coerceIn(0, ids.size)
+        val matches = mutableListOf<Trip>()
+        // Fetch small batches in display order. A removed booking must not hide later trips.
+        do {
+            val page = ids.drop(next).take(10)
+            for (batch in page.chunked(3)) {
+                val trips = coroutineScope {
+                    batch.map { id ->
+                        async {
+                            try {
+                                read { api.trip(id).value() }.also { check(it.id == id) }
+                            } catch (e: HttpException) {
+                                if (e.code() != 404) throw e
+                                null
+                            }
+                        }
+                    }.awaitAll()
+                }
+                matches += trips.filterNotNull().filter { filter.accepts(it) }
+            }
+            next += page.size
+        } while (matches.isEmpty() && next < ids.size)
+        return History(matches, next.takeIf { it < ids.size }?.toString())
     }
 
     suspend fun quote(id: String) = read { api.quote(id).value() }

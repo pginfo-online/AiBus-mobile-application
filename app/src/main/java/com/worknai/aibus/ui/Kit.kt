@@ -47,15 +47,15 @@ fun AiTheme(mode: String, content: @Composable () -> Unit) {
                 )
             else
                 lightColorScheme(
-                    primary = Color(0xffcf3544),
+                    primary = Color(0xffb92540),
                     primaryContainer = Color(0xffffd9d6),
                     tertiaryContainer = Color(0xffd7ecff),
                     onTertiaryContainer = Color(0xff13365a),
                     onPrimaryContainer = Color(0xff701629),
                     surface = Color.White,
-                    onSurface = Color(0xff201f21),
-                    background = Color(0xfff4f4fa),
-                    outlineVariant = Color(0xffdad9df),
+                    onSurface = Color(0xff172339),
+                    background = Color(0xfff5f6fa),
+                    outlineVariant = Color(0xffdfe3eb),
                 ),
         content = content,
     )
@@ -75,7 +75,7 @@ fun Panel(
     compact: Boolean = false,
     body: @Composable ColumnScope.() -> Unit,
 ) {
-    Surface(modifier.fillMaxWidth(), shape = curves, shadowElevation = 3.dp) {
+    Surface(modifier.fillMaxWidth(), shape = curves, border = BorderStroke(1.dp, colors.outlineVariant), shadowElevation = 1.dp) {
         Column(
             Modifier.padding(if (compact) 12.dp else gap),
             verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
@@ -86,12 +86,12 @@ fun Panel(
 
 @Composable
 fun Action(text: String, enabled: Boolean = true, click: () -> Unit) {
-    Button(click, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = enabled) {
+    Button(click, Modifier.fillMaxWidth().heightIn(min = 54.dp), shape = RoundedCornerShape(16.dp), enabled = enabled) {
         if (text == "Search buses") {
             Icon(androidx.compose.material.icons.Icons.Outlined.Search, null)
             Spacer(Modifier.width(10.dp))
         }
-        Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text(text, textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 16.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -122,14 +122,14 @@ fun Field(
         shape = RoundedCornerShape(12.dp),
         keyboardOptions = KeyboardOptions(keyboardType = type, imeAction = imeAction),
         keyboardActions =
-            KeyboardActions(
-                onDone = { onImeAction?.invoke() },
-                onNext = { onImeAction?.invoke() },
-                onSend = { onImeAction?.invoke() },
-                onSearch = { onImeAction?.invoke() },
+            if (onImeAction == null) KeyboardActions.Default else KeyboardActions(
+                onDone = { onImeAction() },
+                onNext = { onImeAction() },
+                onSend = { onImeAction() },
+                onSearch = { onImeAction() },
             ),
         visualTransformation =
-            if (type == KeyboardType.Password) PasswordVisualTransformation()
+            if (type == KeyboardType.Password || type == KeyboardType.NumberPassword) PasswordVisualTransformation()
             else VisualTransformation.None,
     )
 }
