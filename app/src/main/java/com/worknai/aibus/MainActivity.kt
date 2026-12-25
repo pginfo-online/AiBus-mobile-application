@@ -1,24 +1,26 @@
 package com.worknai.aibus
 
 import android.app.Application
+import android.content.Intent
 import android.os.Bundle
-import android.net.Uri
-import androidx.browser.customtabs.CustomTabsIntent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.filled.ConfirmationNumber
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,6 +29,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -45,7 +48,8 @@ import com.worknai.aibus.feature.offers.*
 import com.worknai.aibus.feature.trips.*
 import com.worknai.aibus.ui.*
 import dagger.hilt.android.*
-
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @HiltAndroidApp class AiBusApp : Application()
 
@@ -55,16 +59,50 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
     private val model: TravelViewModel by viewModels()
 
     private var browserOrder: String? = null
-    private val checkoutTab = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        // Closing a browser is neither a success nor a cancellation. Verify the original order.
-        val order = browserOrder
-        browserOrder = null
-        if (order != null) model.paymentResult(order, interrupted = false)
-    }
+    private val checkoutTab =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val data = result.data
+            val returnedOrder =
+                PaymentReturn.sanitizeOrderId(data?.getStringExtra(PaymentReturn.EXTRA_ORDER_ID))
+            val order = returnedOrder ?: browserOrder
+            browserOrder = null
+            val interrupted =
+                if (data?.hasExtra(PaymentReturn.EXTRA_INTERRUPTED) == true)
+                    data.getBooleanExtra(
+                        PaymentReturn.EXTRA_INTERRUPTED,
+                        result.resultCode != RESULT_OK,
+                    )
+                else result.resultCode != RESULT_OK
+            val errorCode =
+                data?.getStringExtra(PaymentReturn.EXTRA_ERROR_CODE)
+                    ?: if (interrupted && result.resultCode == RESULT_CANCELED) "payment_aborted"
+                    else null
+            if (order != null) {
+                model.paymentResult(order, interrupted = interrupted, errorCode = errorCode)
+            }
+        }
 
     override fun onSaveInstanceState(outState: Bundle) {
         browserOrder?.let { outState.putString("browserOrder", it) }
         super.onSaveInstanceState(outState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePaymentRedirectIntent(intent)
+    }
+
+    private fun handlePaymentRedirectIntent(incoming: Intent?) {
+        if (incoming?.getBooleanExtra(PaymentReturn.EXTRA_FROM_REDIRECT, false) != true) return
+        incoming.removeExtra(PaymentReturn.EXTRA_FROM_REDIRECT)
+        val order =
+            PaymentReturn.sanitizeOrderId(incoming.getStringExtra(PaymentReturn.EXTRA_ORDER_ID))
+                ?: browserOrder
+        browserOrder = null
+        val interrupted = incoming.getBooleanExtra(PaymentReturn.EXTRA_INTERRUPTED, false)
+        val errorCode = incoming.getStringExtra(PaymentReturn.EXTRA_ERROR_CODE)
+        model.paymentResult(order, interrupted = interrupted, errorCode = errorCode)
     }
 
     private fun cashfreeService(): CFPaymentGatewayService =
@@ -77,10 +115,16 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         browserOrder = savedInstanceState?.getString("browserOrder")
-        if (BuildConfig.NATIVE_CHECKOUT) try {
-            cashfreeService().setCheckoutCallback(this)
-        } catch (e: Exception) {
-            android.util.Log.w("AiBusCheckout", "Gateway initialization failed: ${e.javaClass.simpleName}")
+        handlePaymentRedirectIntent(intent)
+        if (BuildConfig.NATIVE_CHECKOUT) {
+            try {
+                cashfreeService().setCheckoutCallback(this)
+            } catch (e: Exception) {
+                android.util.Log.w(
+                    "AiBusCheckout",
+                    "Gateway initialization failed: ${e.javaClass.simpleName}",
+                )
+            }
         }
         enableEdgeToEdge()
         setContent {
@@ -90,36 +134,49 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
                     try {
                         if (!BuildConfig.NATIVE_CHECKOUT) {
                             val url = payload.checkoutUrl(BuildConfig.API, BuildConfig.CASHFREE_ENV)
-                            val tab = CustomTabsIntent.Builder().setShowTitle(true).build()
                             browserOrder = payload.gatewayOrderId
-                            checkoutTab.launch(tab.intent.setData(Uri.parse(url)))
+                            checkoutTab.launch(
+                                PaymentCheckoutActivity.createIntent(
+                                    this@MainActivity,
+                                    url,
+                                    payload.gatewayOrderId,
+                                    mode,
+                                )
+                            )
                             return@Root
                         }
                         val data = payload.validatedSession(BuildConfig.CASHFREE_ENV)
                         val cfEnvironment =
                             if (data.environment == "sandbox") CFSession.Environment.SANDBOX
                             else CFSession.Environment.PRODUCTION
-                        val session = CFSession.CFSessionBuilder()
-                            .setEnvironment(cfEnvironment)
-                            .setOrderId(data.orderId)
-                            .setPaymentSessionID(data.paymentSessionId)
-                            .build()
-                        val checkout = CFWebCheckoutPayment.CFWebCheckoutPaymentBuilder()
-                            .setSession(session)
-                            .build()
+                        val session =
+                            CFSession.CFSessionBuilder()
+                                .setEnvironment(cfEnvironment)
+                                .setOrderId(data.orderId)
+                                .setPaymentSessionID(data.paymentSessionId)
+                                .build()
+                        val checkout =
+                            CFWebCheckoutPayment.CFWebCheckoutPaymentBuilder()
+                                .setSession(session)
+                                .build()
                         cashfreeService().apply {
                             setCheckoutCallback(this@MainActivity)
                             doPayment(this@MainActivity, checkout)
                         }
                     } catch (e: Exception) {
                         browserOrder = null
-                        android.util.Log.w("AiBusCheckout", "Launch failed: ${e.javaClass.simpleName}")
-                        model.paymentLaunchFailed(payload.gatewayOrderId,
+                        android.util.Log.w(
+                            "AiBusCheckout",
+                            "Launch failed: ${e.javaClass.simpleName}",
+                        )
+                        model.paymentLaunchFailed(
+                            payload.gatewayOrderId,
                             if (payload.sdkPayload.environment != BuildConfig.CASHFREE_ENV)
                                 "This payment belongs to a different environment. Check your build and server."
                             else if (e is android.content.ActivityNotFoundException)
                                 "No browser available. Enable a browser and resume the original payment."
-                            else null)
+                            else null,
+                        )
                     }
                 }
             }
@@ -151,11 +208,9 @@ private fun Root(
     val s by vm.state.collectAsStateWithLifecycle()
     val isOnline by rememberNetworkAvailable()
     if (s.initializing) {
-        com.worknai.aibus.ui.Loading()
+        Loading()
         return
     }
-    // Navigation Compose can restore a destination after the OS discarded its in-memory form.
-    // Jump to a safe route or re-hydrate screen data once initialization finishes.
     LaunchedEffect(Unit) {
         val restored = nav.currentDestination?.route
         if (
@@ -172,25 +227,30 @@ private fun Root(
             vm.restoreRoute(restored)
         }
     }
+
     val tabs = remember {
-        mapOf(
-            Page.Home to Icons.Outlined.Home,
-            Page.Trips to Icons.Outlined.ConfirmationNumber,
-            Page.Offers to Icons.Outlined.LocalOffer,
-            Page.Help to Icons.AutoMirrored.Outlined.HelpOutline,
+        listOf(
+            Triple(Page.Home, Icons.Outlined.Home, Icons.Filled.Home),
+            Triple(Page.Trips, Icons.Outlined.ConfirmationNumber, Icons.Filled.ConfirmationNumber),
+            Triple(Page.Offers, Icons.Outlined.LocalOffer, Icons.Filled.LocalOffer),
+            Triple(Page.Help, Icons.AutoMirrored.Outlined.HelpOutline, Icons.AutoMirrored.Filled.Help),
         )
     }
+    val tabPages = remember(tabs) { tabs.map { it.first }.toSet() }
     val lifecycleOwner = LocalLifecycleOwner.current
+
     LaunchedEffect(s.uncertain, isOnline, lifecycleOwner, page) {
-        if (s.uncertain && isOnline && page != Page.Ticket)
+        if (s.uncertain && isOnline && page != Page.Ticket) {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 vm.retryInterruptedCheckout()
             }
+        }
     }
     val historyPending = page == Page.Trips && isOnline && s.trips.any { it.needsUpdates }
     LaunchedEffect(historyPending, lifecycleOwner, s.filter) {
-        if (historyPending)
+        if (historyPending) {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) { vm.watchHistory() }
+        }
     }
     LaunchedEffect(page, s.signed, isOnline) {
         if (page == Page.Home && s.signed && isOnline) vm.refreshBalance()
@@ -198,8 +258,9 @@ private fun Root(
     val watched =
         s.trip?.takeIf { page == Page.Ticket && isOnline && (it.needsUpdates || s.uncertain) }
     LaunchedEffect(watched, lifecycleOwner) {
-        if (watched != null)
+        if (watched != null) {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) { vm.watchTicket(watched) }
+        }
     }
     LaunchedEffect(nav, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -213,11 +274,9 @@ private fun Root(
                                 launchSingleTop = true
                                 if (event.reset) {
                                     popUpTo(Page.Home.name) { inclusive = event.page == Page.Home }
-                                } else if (event.page in tabs) {
-                                    // Restore tab roots only. Restoring Home's saved children can
-                                    // reopen Account, a passenger form or a completed checkout.
+                                } else if (event.page in tabPages) {
                                     popUpTo(Page.Home.name) {
-                                        saveState = currentRoute in tabs.keys.map { it.name }
+                                        saveState = currentRoute in tabPages.map { it.name }
                                     }
                                     restoreState = event.page != Page.Home
                                 }
@@ -229,6 +288,7 @@ private fun Root(
             }
         }
     }
+
     fun back() {
         if (s.writing) return
         if (page == Page.Review) {
@@ -239,46 +299,59 @@ private fun Root(
             if (nav.previousBackStackEntry != null) nav.popBackStack()
         }
     }
+
     var changeDate by rememberSaveable(page) { mutableStateOf(false) }
-    if (changeDate)
+    if (changeDate) {
         JourneyCalendar(s.date, { changeDate = false }) {
             vm.date(it)
             vm.search(false)
         }
+    }
     var ticketSearch by rememberSaveable(page) { mutableStateOf(false) }
+
     Scaffold(
         containerColor =
-            if (page in listOf(Page.Home, Page.Origin, Page.Destination, Page.Trips)) colors.surface
+            if (page in listOf(Page.Origin, Page.Destination)) colors.surface
             else colors.background,
         topBar = {
-            Surface {
+            Surface(
+                color = if (page == Page.Home) extras.headerTop else colors.surface,
+                shadowElevation = if (page in listOf(Page.Home, Page.Origin, Page.Destination)) 0.dp else 1.dp,
+            ) {
                 Column(Modifier.statusBarsPadding()) {
-                    if (page != Page.Origin && page != Page.Destination)
+                    if (page != Page.Origin && page != Page.Destination) {
                         Row(
                             Modifier.fillMaxWidth()
                                 .heightIn(min = 58.dp)
                                 .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (page !in tabs)
+                            if (page !in tabPages) {
                                 IconButton(::back) {
                                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
                                 }
-                            else if (page == Page.Home) Brand()
+                            } else if (page == Page.Home) {
+                                Spacer(Modifier.width(6.dp))
+                                Brand(42.dp)
+                            }
+
                             Column(Modifier.weight(1f)) {
-                                if (page in tabs && page != Page.Home)
+                                if (page in tabPages && page != Page.Home) {
                                     Text(
                                         if (page == Page.Trips) "My bookings" else page.title,
-                                        Modifier.padding(start = 8.dp).semantics { heading() },
+                                        Modifier.padding(start = 10.dp).semantics { heading() },
                                         fontSize = 22.sp,
                                         lineHeight = 28.sp,
                                         fontWeight = FontWeight.Bold,
                                     )
-                                else if (page != Page.Home)
+                                } else if (page != Page.Home) {
                                     Title(
-                                        if (page == Page.Results && s.validRoute) s.route.title
-                                        else page.title
+                                        when {
+                                            page == Page.Results && s.validRoute -> s.route.title
+                                            else -> page.title
+                                        }
                                     )
+                                }
                                 if (
                                     page in
                                         listOf(
@@ -288,96 +361,164 @@ private fun Root(
                                             Page.Results,
                                             Page.Review,
                                         ) && s.validRoute
-                                )
+                                ) {
                                     Note(
                                         when {
                                             page != Page.Results -> s.route.title
                                             s.busy && s.buses.isEmpty() -> "Checking availability…"
-                                            s.message != null && s.buses.isEmpty() -> "Search unavailable"
+                                            s.message != null && s.buses.isEmpty() ->
+                                                "Search unavailable"
                                             s.buses.size == 1 -> "1 bus"
                                             else -> "${s.buses.size} buses"
                                         }
                                     )
+                                }
+                                if (page == Page.Ticket && s.trip != null) {
+                                    Note(s.trip!!.bookingNumber)
+                                }
                             }
+
                             if (page == Page.Ticket) {
-                                IconButton({ vm.go(Page.Help) }) { Icon(Icons.AutoMirrored.Outlined.HelpOutline, "Booking support") }
-                            }
-                            if (page == Page.Home)
-                                listOf(
-                                        "Wallet" to Icons.Outlined.AccountBalanceWallet,
-                                        "My Account" to Icons.Outlined.PersonOutline,
+                                IconButton({ vm.go(Page.Help) }) {
+                                    Icon(
+                                        Icons.AutoMirrored.Outlined.HelpOutline,
+                                        "Booking support",
                                     )
-                                    .forEach { (label, icon) ->
-                                        Surface(
-                                            onClick = { vm.go(Page.Account) },
-                                            shape = CircleShape,
-                                            shadowElevation = 3.dp,
-                                            modifier = Modifier.padding(4.dp),
-                                        ) {
-                                            Row(
-                                                Modifier.padding(
-                                                    horizontal = 10.dp,
-                                                    vertical = 8.dp,
-                                                ),
-                                                verticalAlignment = Alignment.CenterVertically,
+                                }
+                            }
+                            if (page == Page.Home) {
+                                Surface(
+                                    onClick = { vm.go(if (s.signed) Page.Wallet else Page.Account) },
+                                    shape = CircleShape,
+                                    color = colors.surface,
+                                    shadowElevation = 2.dp,
+                                    modifier = Modifier.padding(horizontal = 3.dp),
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.AccountBalanceWallet,
+                                            null,
+                                            Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            "Wallet",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        if (s.signed && s.balance != null) {
+                                            Spacer(Modifier.width(5.dp))
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = extras.successSoft,
                                             ) {
-                                                Icon(icon, null, Modifier.size(17.dp))
-                                                Spacer(Modifier.width(4.dp))
-                                                Text(label, fontSize = 13.sp)
-                                                if (
-                                                    label == "Wallet" &&
-                                                        s.signed &&
-                                                        s.balance != null
+                                                Text(
+                                                    "₹${s.balance}",
+                                                    Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                    color = extras.success,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
                                                 )
-                                                    Text(
-                                                        " ₹${s.balance}",
-                                                        color = positive,
-                                                        fontSize = 12.sp,
-                                                    )
                                             }
                                         }
                                     }
-                            if (page == Page.Trips) {
-                                IconButton({ ticketSearch = !ticketSearch }) {
+                                }
+                                Surface(
+                                    onClick = { vm.go(Page.Account) },
+                                    shape = CircleShape,
+                                    color = colors.surface,
+                                    shadowElevation = 2.dp,
+                                    modifier = Modifier.padding(horizontal = 3.dp),
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         Icon(
-                                            if (ticketSearch) Icons.Outlined.Close
-                                            else Icons.Outlined.Search,
-                                            if (ticketSearch) "Close ticket search"
-                                            else "Search ticket",
+                                            Icons.Outlined.PersonOutline,
+                                            null,
+                                            Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            "My Account",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                IconButton(vm::refreshTrips, enabled = !s.busy) {
+                                }
+                            }
+                            if (page == Page.Trips) {
+                                IconButton({ ticketSearch = !ticketSearch }) {
+                                    Icon(
+                                        if (ticketSearch) Icons.Outlined.Close
+                                        else Icons.Outlined.Search,
+                                        if (ticketSearch) "Close ticket search"
+                                        else "Search ticket",
+                                    )
+                                }
+                                IconButton(vm::refreshTrips, enabled = !s.writing) {
                                     Icon(Icons.Outlined.Refresh, "Refresh trips")
                                 }
                             }
-                            if (page == Page.Results)
-                                TextButton(
-                                    { changeDate = true },
-                                    colors =
-                                        ButtonDefaults.textButtonColors(
-                                            containerColor = colors.primaryContainer,
-                                            contentColor = colors.onSurface,
-                                        ),
+                            if (page == Page.Results) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier =
+                                        Modifier.clickable { changeDate = true }
+                                            .padding(horizontal = 4.dp),
                                 ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = colors.primaryContainer,
+                                        contentColor = colors.onPrimaryContainer,
+                                    ) {
+                                        Text(
+                                            s.date.format(
+                                                DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+                                            ),
+                                            Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
                                     Text(
                                         s.date.format(
-                                            java.time.format.DateTimeFormatter.ofPattern("d MMM")
-                                        )
+                                            DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)
+                                        ),
+                                        fontSize = 11.sp,
+                                        color = colors.onSurfaceVariant,
                                     )
                                 }
-                            if (page == Page.Results)
                                 IconButton({ vm.search(false) }) {
                                     Icon(Icons.Outlined.Refresh, "Refresh buses")
                                 }
+                            }
                         }
+                    }
+
                     val stages = listOf(Page.Seats, Page.Points, Page.Passengers, Page.Review)
                     val stage = stages.indexOf(page)
                     if (stage >= 0) {
-                        val progress by androidx.compose.animation.core.animateFloatAsState(
-                            (stage + 1f) / stages.size, tween(280), label = "Booking progress"
+                        val progress by
+                            androidx.compose.animation.core.animateFloatAsState(
+                                (stage + 1f) / stages.size,
+                                tween(280),
+                                label = "Booking progress",
+                            )
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                            color = colors.primary,
+                            trackColor = colors.primaryContainer,
                         )
-                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                     }
+
                     AnimatedVisibility(
                         !isOnline,
                         enter = expandVertically() + fadeIn(),
@@ -397,14 +538,18 @@ private fun Root(
                             }
                         }
                     }
+
                     AnimatedVisibility(
-                        s.busy && !s.refreshingTrips &&
-                            page !in listOf(Page.Origin, Page.Destination, Page.Seats, Page.Results),
+                        s.busy &&
+                            !s.refreshingTrips &&
+                            page !in
+                                listOf(Page.Origin, Page.Destination, Page.Seats, Page.Results, Page.Trips),
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut(),
                     ) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
+
                     AnimatedVisibility(
                         s.uncertain && !s.busy,
                         enter = expandVertically() + fadeIn(),
@@ -412,6 +557,7 @@ private fun Root(
                     ) {
                         TextButton(vm::reconcile) { Text("Check pending transaction") }
                     }
+
                     AnimatedVisibility(
                         s.message != null && page != Page.Trips,
                         enter = expandVertically() + fadeIn(),
@@ -423,7 +569,12 @@ private fun Root(
                                     Modifier.padding(start = gap),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(msg, Modifier.weight(1f))
+                                    Text(
+                                        msg,
+                                        Modifier.weight(1f),
+                                        fontSize = 13.sp,
+                                        color = colors.onErrorContainer,
+                                    )
                                     IconButton(vm::clear) { Icon(Icons.Outlined.Close, "Dismiss") }
                                 }
                             }
@@ -434,39 +585,56 @@ private fun Root(
         },
         bottomBar = {
             AnimatedVisibility(
-                page in tabs || page == Page.Account,
+                page in tabPages || page == Page.Account,
                 enter = slideInVertically { it } + fadeIn(),
                 exit = slideOutVertically { it } + fadeOut(),
             ) {
-                NavigationBar(containerColor = colors.surface) {
-                    tabs.forEach { (p, icon) ->
-                        NavigationBarItem(
-                            page == p,
-                            { if (page != p) vm.go(p) },
-                            { Icon(icon, null) },
-                            label = {
-                                Text(
-                                    when (p) {
-                                        Page.Home -> "Home"
-                                        Page.Trips -> "Bookings"
-                                        else -> p.title
-                                    }
-                                )
-                            },
-                            colors =
-                                NavigationBarItemDefaults.colors(
-                                    indicatorColor = colors.primaryContainer,
-                                    selectedTextColor = colors.primary,
-                                    selectedIconColor = colors.onPrimaryContainer,
-                                ),
-                        )
+                Column {
+                    HorizontalDivider(color = colors.outlineVariant)
+                    NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
+                        tabs.forEach { (p, outlinedIcon, filledIcon) ->
+                            val selected = page == p
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { if (!selected) vm.go(p) },
+                                icon = {
+                                    Icon(
+                                        if (selected) filledIcon else outlinedIcon,
+                                        null,
+                                        Modifier.size(22.dp),
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        when (p) {
+                                            Page.Home -> "Home"
+                                            Page.Trips -> "Bookings"
+                                            else -> p.title
+                                        },
+                                        fontWeight =
+                                            if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                    )
+                                },
+                                colors =
+                                    NavigationBarItemDefaults.colors(
+                                        indicatorColor = colors.primaryContainer,
+                                        selectedTextColor = colors.primary,
+                                        selectedIconColor = colors.primary,
+                                        unselectedIconColor = colors.onSurfaceVariant,
+                                        unselectedTextColor = colors.onSurfaceVariant,
+                                    ),
+                            )
+                        }
                     }
                 }
             }
         },
     ) { padding ->
-        val tabNames = remember { tabs.keys.mapTo(mutableSetOf()) { it.name } }
-        val direction = if (androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
+        val tabNames = remember(tabPages) { tabPages.mapTo(mutableSetOf()) { it.name } }
+        val direction =
+            if (androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl) -1
+            else 1
         NavHost(
             nav,
             Page.Home.name,
@@ -476,10 +644,12 @@ private fun Root(
                     initialState.destination.route in tabNames &&
                         targetState.destination.route in tabNames
                 ) {
-                    fadeIn(tween(200))
+                    fadeIn(tween(180))
                 } else {
-                    fadeIn(tween(240)) +
-                        slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { direction * it / 3 }
+                    fadeIn(tween(220)) +
+                        slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) {
+                            direction * it / 3
+                        }
                 }
             },
             exitTransition = {
@@ -487,21 +657,39 @@ private fun Root(
                     initialState.destination.route in tabNames &&
                         targetState.destination.route in tabNames
                 ) {
-                    fadeOut(tween(150))
+                    fadeOut(tween(140))
                 } else {
-                    fadeOut(tween(180)) +
-                        slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -direction * it / 10 }
+                    fadeOut(tween(160)) +
+                        slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) {
+                            -direction * it / 10
+                        }
                 }
             },
             popEnterTransition = {
-                if (initialState.destination.route in tabNames && targetState.destination.route in tabNames) fadeIn(tween(200))
-                else fadeIn(tween(220)) +
-                    slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -direction * it / 10 }
+                if (
+                    initialState.destination.route in tabNames &&
+                        targetState.destination.route in tabNames
+                ) {
+                    fadeIn(tween(180))
+                } else {
+                    fadeIn(tween(200)) +
+                        slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) {
+                            -direction * it / 10
+                        }
+                }
             },
             popExitTransition = {
-                if (initialState.destination.route in tabNames && targetState.destination.route in tabNames) fadeOut(tween(150))
-                else fadeOut(tween(200)) +
-                    slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { direction * it / 3 }
+                if (
+                    initialState.destination.route in tabNames &&
+                        targetState.destination.route in tabNames
+                ) {
+                    fadeOut(tween(140))
+                } else {
+                    fadeOut(tween(180)) +
+                        slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) {
+                            direction * it / 3
+                        }
+                }
             },
         ) {
             Page.entries.forEach { p ->
@@ -531,6 +719,7 @@ private fun Root(
                                 Page.Passengers -> Passengers(s, vm)
                                 Page.Review -> Review(s, vm)
                                 Page.Account -> Account(s, vm, mode)
+                                Page.Wallet -> WalletScreen(s, vm)
                                 Page.Directory -> Directory(s, vm)
                                 Page.Personal -> Personal(s, vm)
                                 Page.Trips -> Trips(s, vm, ticketSearch)

@@ -58,6 +58,8 @@ interface Api {
 
     @GET("users/profile") suspend fun profile(): Envelope<JsonObject>
 
+    @GET("users/wallet") suspend fun wallet(): Envelope<WalletInfo>
+
     @GET("holds/{id}") suspend fun held(@Path("id") id: String): Envelope<JsonObject>
 
     @GET("offers")

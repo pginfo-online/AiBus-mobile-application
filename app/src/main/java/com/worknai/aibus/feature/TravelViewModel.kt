@@ -31,6 +31,7 @@ enum class Page(val title: String) {
     Personal("Personal information"),
     Directory("Saved passengers"),
     Account("My account"),
+    Wallet("AiBus wallet"),
     Help("Help");
 
     companion object {
@@ -87,7 +88,10 @@ data class State(
     val otpRetryAt: Long = 0L,
     val testCode: String? = null,
     val balance: String? = null,
+    val walletInfo: WalletInfo? = null,
+    val walletLoading: Boolean = false,
     val trips: List<Trip> = emptyList(),
+    val tripsLoading: Boolean = false,
     val cursor: String? = null,
     val trip: Trip? = null,
     val quote: Quote? = null,
@@ -210,6 +214,8 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
     val effects = events.receiveAsFlow()
     val theme = repo.theme.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "System")
     private var work: Job? = null
+    private var historyJob: Job? = null
+    @Volatile private var historyGeneration: Long = 0L
     private var initJob: Job
     private val s
         get() = current.value
@@ -219,12 +225,11 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
     private fun runTask(
         write: Boolean = false,
         trackOutcome: Boolean = write,
-        refreshing: Boolean = false,
         block: suspend () -> Unit,
     ) {
         if (s.writing) return
         work?.cancel()
-        change { copy(busy = true, writing = write, message = null, refreshingTrips = refreshing) }
+        change { copy(busy = true, writing = write, message = null) }
         work =
             viewModelScope.launch(Dispatchers.IO) {
                 try {
@@ -244,7 +249,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                         )
                     }
                 } finally {
-                    if (isActive) change { copy(busy = false, writing = false, refreshingTrips = false) }
+                    if (isActive) change { copy(busy = false, writing = false) }
                 }
             }
     }
@@ -301,7 +306,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                         riders = emptyMap(),
                         discount = null,
                     )
-                else copy(busy = false, refreshingTrips = false, message = null, quote = null)
+                else copy(busy = false, message = null, quote = null)
             }
         }
     }
@@ -328,7 +333,9 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
             Page.Origin -> cities("")
             Page.Personal,
             Page.Account -> if (s.signed) profile()
+            Page.Wallet -> if (s.signed) loadWallet()
             Page.Trips -> history()
+            Page.Help -> if (s.trips.isEmpty()) history()
             Page.Directory,
             Page.Passengers -> runTask {
                 if (p == Page.Passengers && s.phone.isEmpty() && s.email.isEmpty()) {
@@ -600,6 +607,8 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                     return@runTask
                 }
             held = null
+            historyJob?.cancel()
+            historyGeneration++
             change {
                 copy(
                     trip = result.booking,
@@ -643,20 +652,22 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
             var cursor = 0
             while (isActive) {
                 delay(8000 + kotlin.random.Random.nextLong(2000))
-                if (s.busy) continue
+                if (s.busy || s.tripsLoading || s.refreshingTrips || historyJob?.isActive == true) continue
                 val unresolved = s.trips.filter { it.needsUpdates }
                 if (unresolved.isEmpty()) return@withContext
                 val row = unresolved[cursor++ % unresolved.size]
+                val gen = historyGeneration
                 try {
                     val latest = repo.trip(row.id)
                     ensureActive()
+                    if (gen != historyGeneration) continue
                     change {
-                        if (busy || row !in trips) this
+                        if (busy || refreshingTrips || trips.none { it.id == row.id }) this
                         else
                             copy(
                                 trips =
                                     trips
-                                        .map { if (it == row) latest else it }
+                                        .map { if (it.id == row.id) latest else it }
                                         .filter { filter.accepts(it) }
                             )
                     }
@@ -908,6 +919,32 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
 
     fun profile() = runTask { loadProfile() }
 
+    fun loadWallet() {
+        if (!s.signed) return
+        viewModelScope.launch(Dispatchers.IO) {
+            change { copy(walletLoading = true, message = null) }
+            try {
+                val info = repo.wallet()
+                ensureActive()
+                change {
+                    copy(
+                        walletInfo = info,
+                        balance = java.math.BigDecimal.valueOf(info.walletBalance)
+                            .stripTrailingZeros()
+                            .toPlainString(),
+                    )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                ensureActive()
+                change { copy(message = errorText(e, false)) }
+            } finally {
+                change { copy(walletLoading = false) }
+            }
+        }
+    }
+
     fun send(phone: String, appHash: String? = null) = runTask {
         val result = repo.send(phone, appHash)
         val cooldown = result["resendCooldownSeconds"]?.jsonPrimitive?.intOrNull ?: 30
@@ -933,6 +970,8 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
 
     fun login(id: String, secret: String, otp: Boolean) = runTask {
         repo.login(id, secret, otp)
+        historyJob?.cancel()
+        historyGeneration++
         saved.remove<Long>("otpRetryAt")
         saved.remove<String>("otpPhone")
         change {
@@ -950,6 +989,8 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
     }
 
     fun logout() = runTask {
+        historyJob?.cancel()
+        historyGeneration++
         holdAttempt = null
         passengerKeys.clear()
         held = null
@@ -961,32 +1002,77 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
     }
 
     fun refreshTrips() {
-        if (!s.busy) history(refreshing = true)
+        history(more = false, filter = s.filter, refreshing = true)
     }
 
-    fun history(more: Boolean = false, filter: TripFilter = s.filter, refreshing: Boolean = false) =
-        runTask(refreshing = refreshing) {
-        if (!more && (filter != s.filter || s.trips.isEmpty())) {
-            val cached = repo.cachedTrips().filter { filter.accepts(it) }
-            currentCoroutineContext().ensureActive()
-            change {
-                copy(
-                    trips = cached,
-                    filter = filter,
-                    historyCached = cached.isNotEmpty(),
-                    cursor = null,
-                )
-            }
+    fun history(more: Boolean = false, filter: TripFilter = s.filter, refreshing: Boolean = false) {
+        if (s.writing) return
+        if (more && (historyJob?.isActive == true || s.cursor == null)) return
+        if (!more) {
+            historyJob?.cancel()
         }
-        val result = repo.history(if (more) s.cursor else null, filter)
-        currentCoroutineContext().ensureActive()
+        val reqGen = ++historyGeneration
+        val pageCursor = if (more) s.cursor else null
         change {
             copy(
-                trips = if (more) (trips + result.items).distinctBy { it.id } else result.items,
-                cursor = result.nextCursor,
-                historyCached = false,
+                tripsLoading = true,
+                refreshingTrips = refreshing,
+                message = null,
             )
         }
+        historyJob =
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    if (!more && (filter != s.filter || s.trips.isEmpty())) {
+                        val cached = repo.cachedTrips().filter { filter.accepts(it) }
+                        ensureActive()
+                        if (reqGen == historyGeneration) {
+                            change {
+                                copy(
+                                    trips = cached,
+                                    filter = filter,
+                                    historyCached = cached.isNotEmpty(),
+                                    cursor = null,
+                                )
+                            }
+                        }
+                    } else if (!more) {
+                        change { copy(filter = filter, cursor = null) }
+                    }
+                    val result = repo.history(pageCursor, filter)
+                    ensureActive()
+                    if (reqGen == historyGeneration) {
+                        change {
+                            copy(
+                                trips =
+                                    if (more) (trips + result.items).distinctBy { it.id }
+                                    else result.items,
+                                cursor = result.nextCursor,
+                                historyCached = false,
+                                message = null,
+                            )
+                        }
+                    }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (e: Exception) {
+                    ensureActive()
+                    if (s.signed && !repo.signedIn) {
+                        change { State(recent = recent) }
+                    } else if (reqGen == historyGeneration) {
+                        change {
+                            copy(
+                                message = errorText(e, false),
+                                signed = repo.signedIn,
+                            )
+                        }
+                    }
+                } finally {
+                    if (reqGen == historyGeneration) {
+                        change { copy(tripsLoading = false, refreshingTrips = false) }
+                    }
+                }
+            }
     }
 
     private fun changeTrip(item: Trip, live: Boolean = true) {

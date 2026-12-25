@@ -42,11 +42,19 @@ class BookingJourneyTest {
         find(hasText(name) and !hasSetTextAction()).performClick()
     }
 
+    private fun pickCalendarDay(dayArg: String) {
+        find(hasContentDescription("Choose date")).performClick()
+        find(hasText("Select Date"))
+        capture("date")
+        val dayNum = dayArg.filter(Char::isDigit).ifEmpty { dayArg }
+        find(hasText(dayNum) and hasClickAction()).performClick()
+    }
+
     @Test
     fun homeAndHelp() {
         find(hasText("Search buses")).assertIsNotEnabled()
         tap("Help")
-        tap("View bookings")
+        find(hasText("View bookings")).performScrollTo().performClick()
         find(hasText("My bookings")).assertExists()
     }
 
@@ -141,13 +149,14 @@ class BookingJourneyTest {
     @Test
     fun offers() {
         Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("uat") == "history")
-        tap("View all offers")
-        tap("Percentage")
+        find(hasText("View all offers")).performScrollTo().performClick()
+        ui.onAllNodesWithText("Percentage").onLast().performClick()
         tap("RIDE10")
         tap("Copy code RIDE10")
         find(hasText("Copied RIDE10"))
         tap("Use on my next trip")
-        find(hasText("Remove RIDE10", substring = true))
+        find(hasText("RIDE10 selected for checkout"))
+        find(hasText("Remove")).assertExists()
     }
 
     @Test
@@ -172,11 +181,7 @@ class BookingJourneyTest {
         }
         city("From", "Madras")
         city("To", "Bangalore")
-        find(hasContentDescription("Choose date")).performClick()
-        capture("date")
-        find(hasText(requireNotNull(args.getString("day")), substring = true) and hasClickAction())
-            .performClick()
-        find(hasText("Select date") and hasClickAction()).performClick()
+        pickCalendarDay(requireNotNull(args.getString("day")))
         capture("home")
         tap("Search buses")
         find(hasText("GDS Demo Testpampa") and hasText("₹210"))
@@ -329,11 +334,11 @@ class BookingJourneyTest {
         tap("Female")
         fill("Age in years", "26")
         find(hasText("Save passenger") and isEnabled()).performScrollTo().performClick()
-        find(hasContentDescription("Edit " + id)).performClick()
+        find(hasContentDescription("Edit " + id) and isEnabled()).performClick()
         find(hasSetTextAction() and hasText("Age in years")).performTextReplacement("27")
         find(hasText("Save passenger") and isEnabled()).performScrollTo().performClick()
         find(hasText("27 years", substring = true))
-        find(hasContentDescription("Remove " + id)).performClick()
+        find(hasContentDescription("Remove " + id) and isEnabled()).performClick()
         tap("Remove")
         ui.waitUntil(8000) { ui.onAllNodesWithText(id).fetchSemanticsNodes().isEmpty() }
     }
@@ -343,15 +348,7 @@ class BookingJourneyTest {
         modules()
         city("From", "Madras")
         city("To", "Bangalore")
-        find(hasContentDescription("Choose date")).performClick()
-        find(
-                hasText(
-                    requireNotNull(InstrumentationRegistry.getArguments().getString("day")),
-                    substring = true,
-                ) and hasClickAction()
-            )
-            .performClick()
-        find(hasText("Select date") and hasClickAction()).performClick()
+        pickCalendarDay(requireNotNull(InstrumentationRegistry.getArguments().getString("day")))
         tap("Search buses")
         find(hasText("GDS Demo Testpampa"))
         tap("Sort & Filter")
@@ -365,8 +362,8 @@ class BookingJourneyTest {
         find(hasTestTag("journey-summary")).performTouchInput { swipeUp() }
         find(hasText("Cancellation policy"))
         capture("policy")
-        find(hasText("Bus route") and hasClickAction()).performClick()
-        find(hasText("Boarding points") and hasClickAction()).performClick()
+        ui.onAllNodes(hasText("Bus route") and hasClickAction()).onLast().performClick()
+        ui.onAllNodes(hasText("Boarding points") and hasClickAction()).onLast().performClick()
         find(hasText("Vellore"))
         capture("stops")
         find(hasContentDescription("Close Journey details")).performClick()
@@ -374,5 +371,60 @@ class BookingJourneyTest {
         tap("Got it")
         find(hasContentDescription("Seat ", substring = true) and isEnabled()).performClick()
         find(hasText("Select boarding & dropping")).assertIsEnabled()
+    }
+
+    @Test
+    fun pullToRefreshAndWallet() {
+        modules()
+        signIn()
+        find(hasText("Wallet balance", substring = true)).performClick()
+        find(hasText("Available wallet balance"))
+        find(hasText("Transaction history"))
+        find(hasContentDescription("Refresh wallet")).performClick()
+        ui.waitForIdle()
+        find(hasContentDescription("Back")).performClick()
+        tap("Bookings")
+        // Verify pull-to-refresh while loading / loaded and across filters
+        find(hasTestTag("trip-list")).performTouchInput { swipeDown() }
+        ui.waitForIdle()
+        find(hasContentDescription("Filter bookings")).performClick()
+        find(hasText("Booking status"))
+        ui.onAllNodesWithText("Cancelled").onLast().performClick()
+        tap("Apply")
+        find(hasText("Cancelled bookings"))
+        find(hasTestTag("trip-list")).performTouchInput { swipeDown() }
+        ui.waitForIdle()
+        find(hasContentDescription("Refresh trips")).performClick()
+        ui.waitForIdle()
+    }
+
+    @Test
+    fun guestBookingsAndHelp() {
+        modules()
+        signIn()
+        capture("account")
+        find(hasText("Wallet balance", substring = true)).performClick()
+        find(hasText("Available wallet balance"))
+        capture("wallet")
+        find(hasContentDescription("Back")).performClick()
+        find(hasText("Sign out")).performScrollTo().performClick()
+        find(hasText("Get OTP"))
+        tap("Offers")
+        find(hasText("Offers"))
+        capture("offers")
+        tap("Help")
+        find(hasText("FAQ"))
+        tap("Paid but waiting for a ticket?")
+        find(hasText("Check the latest booking status", substring = true))
+        capture("help")
+        tap("Bookings")
+        find(hasText("You have no upcoming trips.", substring = true))
+        find(hasText("Book now")).assertExists()
+        find(hasText("Sign in to view synced bookings")).assertExists()
+        find(hasTestTag("trip-list")).performTouchInput { swipeDown() }
+        ui.waitForIdle()
+        capture("empty-bookings")
+        tap("Book now")
+        find(hasText("Search buses"))
     }
 }

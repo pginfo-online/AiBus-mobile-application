@@ -6,12 +6,8 @@
  versionCode = 9
 
 
- ## 2 run this command 
-
-
- cd /Users/worknai/Documents/2030/jan/AiBusNew/mobile
-./gradlew clean bundleRelease
-
+ ## 2 andriod studio
+ 
 
 ## 3 The generated file will be:
 

@@ -3,7 +3,6 @@ package com.worknai.aibus.feature.trips
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -12,9 +11,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
@@ -55,143 +56,164 @@ fun Account(s: State, vm: TravelViewModel, mode: String) {
             vm.login(phone, code, true)
         }
     }
+
     Column(
-        Modifier.verticalScroll(rememberScrollState()).padding(gap),
+        Modifier.fillMaxSize()
+            .background(colors.background)
+            .verticalScroll(rememberScrollState())
+            .padding(gap),
         verticalArrangement = Arrangement.spacedBy(gap),
     ) {
-        Panel {
-            when {
-                s.signed -> AccountMenu(s, vm)
-                s.otpPhone != null -> {
-                    Title("Enter your OTP")
-                    Text("Sent to +91 ${s.otpPhone}")
-                    s.testCode?.let { Note("Local test mode • $it") }
-                    Field(
-                        "One-time password",
-                        secret,
-                        KeyboardType.Number,
-                        contentType = ContentType.SmsOtpCode,
-                        imeAction = ImeAction.Done,
-                        onImeAction = {
-                            if (!s.busy && secret.length in 4..6) {
-                                vm.login(s.otpPhone, secret, true)
-                            }
-                        },
-                    ) { raw ->
-                        val prevLen = secret.length
-                        val next = normalizeOtp(raw)
-                        secret = next
-                        // Auto-submit when a full 6-digit OTP is pasted or autofilled at once
-                        if (next.length == 6 && prevLen <= 1 && !s.busy) {
-                            vm.login(s.otpPhone, next, true)
-                        }
-                    }
-                    Action("Verify OTP", !s.busy && secret.length in 4..6) {
-                        vm.login(s.otpPhone, secret, true)
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(
-                            {
-                                vm.send(s.otpPhone, appHash)
-                                secret = ""
+        if (s.signed) {
+            AccountMenu(s, vm)
+        } else {
+            Panel {
+                when {
+                    s.otpPhone != null -> {
+                        Title("Enter your OTP")
+                        Text("Sent to +91 ${s.otpPhone}")
+                        s.testCode?.let { Note("Local test mode • $it") }
+                        Field(
+                            "One-time password",
+                            secret,
+                            KeyboardType.Number,
+                            contentType = ContentType.SmsOtpCode,
+                            imeAction = ImeAction.Done,
+                            onImeAction = {
+                                if (!s.busy && secret.length in 4..6) {
+                                    vm.login(s.otpPhone, secret, true)
+                                }
                             },
-                            enabled = !s.busy && cooldown <= 0,
+                        ) { raw ->
+                            val prevLen = secret.length
+                            val next = normalizeOtp(raw)
+                            secret = next
+                            if (next.length == 6 && prevLen <= 1 && !s.busy) {
+                                vm.login(s.otpPhone, next, true)
+                            }
+                        }
+                        Action("Verify OTP", !s.busy && secret.length in 4..6) {
+                            vm.login(s.otpPhone, secret, true)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextButton(
+                                {
+                                    vm.send(s.otpPhone, appHash)
+                                    secret = ""
+                                },
+                                enabled = !s.busy && cooldown <= 0,
+                            ) {
+                                Text(if (cooldown > 0) "Resend in ${cooldown}s" else "Resend OTP")
+                            }
+                            TextButton(
+                                {
+                                    vm.editPhone()
+                                    secret = ""
+                                },
+                                enabled = !s.busy,
+                            ) {
+                                Text("Change number")
+                            }
+                        }
+                    }
+                    else -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Brand(42.dp)
+                            Column(Modifier.padding(start = 12.dp)) {
+                                Title("Sign in to AiBus")
+                                Note("Access your bookings and wallet across devices.")
+                            }
+                        }
+                        if (mobile) {
+                            Field(
+                                "+91   Mobile number",
+                                id,
+                                KeyboardType.Phone,
+                                contentType = ContentType.PhoneNumberNational,
+                                imeAction = ImeAction.Done,
+                                trailingIcon = {
+                                    IconButton(onClick = launchPhoneHint, enabled = !s.busy) {
+                                        Icon(
+                                            Icons.Outlined.ContactPhone,
+                                            "Choose phone number from device",
+                                        )
+                                    }
+                                },
+                                onImeAction = {
+                                    if (!s.busy && id.matches(Regex("[6-9][0-9]{9}"))) {
+                                        vm.send(id, appHash)
+                                    }
+                                },
+                            ) {
+                                id = normalizeIndianPhone(it)
+                            }
+                        } else {
+                            Field(
+                                "Email",
+                                id,
+                                KeyboardType.Email,
+                                contentType = ContentType.EmailAddress,
+                                imeAction = ImeAction.Next,
+                            ) {
+                                id = it.trim()
+                            }
+                            Field(
+                                "Password",
+                                secret,
+                                KeyboardType.Password,
+                                contentType = ContentType.Password,
+                                imeAction = ImeAction.Done,
+                                onImeAction = {
+                                    if (!s.busy && id.contains('@') && secret.isNotBlank()) {
+                                        vm.login(id, secret, false)
+                                        secret = ""
+                                    }
+                                },
+                            ) {
+                                secret = it
+                            }
+                        }
+                        Action(
+                            if (mobile) "Get OTP" else "Sign in",
+                            !s.busy &&
+                                if (mobile) id.matches(Regex("[6-9][0-9]{9}"))
+                                else id.contains('@') && secret.isNotBlank(),
                         ) {
-                            Text(if (cooldown > 0) "Resend in ${cooldown}s" else "Resend OTP")
+                            if (mobile) vm.send(id, appHash)
+                            else {
+                                vm.login(id, secret, false)
+                                secret = ""
+                            }
                         }
                         TextButton(
                             {
-                                vm.editPhone()
+                                mobile = !mobile
+                                id = ""
                                 secret = ""
                             },
                             enabled = !s.busy,
                         ) {
-                            Text("Change number")
+                            Text(if (mobile) "Use email instead" else "Use mobile instead")
                         }
-                    }
-                }
-                else -> {
-                    Title("Sign in to AiBus")
-                    Note("Access your bookings and wallet across devices.")
-                    if (mobile)
-                        Field(
-                            "+91   Mobile number",
-                            id,
-                            KeyboardType.Phone,
-                            contentType = ContentType.PhoneNumberNational,
-                            imeAction = ImeAction.Done,
-                            trailingIcon = {
-                                IconButton(onClick = launchPhoneHint, enabled = !s.busy) {
-                                    Icon(
-                                        Icons.Outlined.ContactPhone,
-                                        "Choose phone number from device",
-                                    )
-                                }
-                            },
-                            onImeAction = {
-                                if (!s.busy && id.matches(Regex("[6-9][0-9]{9}"))) {
-                                    vm.send(id, appHash)
-                                }
-                            },
-                        ) {
-                            id = normalizeIndianPhone(it)
-                        }
-                    else {
-                        Field(
-                            "Email",
-                            id,
-                            KeyboardType.Email,
-                            contentType = ContentType.EmailAddress,
-                            imeAction = ImeAction.Next,
-                        ) {
-                            id = it.trim()
-                        }
-                        Field(
-                            "Password",
-                            secret,
-                            KeyboardType.Password,
-                            contentType = ContentType.Password,
-                            imeAction = ImeAction.Done,
-                            onImeAction = {
-                                if (!s.busy && id.contains('@') && secret.isNotBlank()) {
-                                    vm.login(id, secret, false)
-                                    secret = ""
-                                }
-                            },
-                        ) {
-                            secret = it
-                        }
-                    }
-                    Action(
-                        if (mobile) "Get OTP" else "Sign in",
-                        !s.busy &&
-                            if (mobile) id.matches(Regex("[6-9][0-9]{9}"))
-                            else id.contains('@') && secret.isNotBlank(),
-                    ) {
-                        if (mobile) vm.send(id, appHash)
-                        else {
-                            vm.login(id, secret, false)
-                            secret = ""
-                        }
-                    }
-                    TextButton(
-                        {
-                            mobile = !mobile
-                            id = ""
-                            secret = ""
-                        },
-                        enabled = !s.busy,
-                    ) {
-                        Text(if (mobile) "Use email instead" else "Use mobile instead")
                     }
                 }
             }
         }
         Panel {
             Title("Appearance")
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("System", "Light", "Dark").forEach {
-                    FilterChip(mode == it, { vm.mode(it) }, { Text(it) })
+                    FilterChip(
+                        selected = mode == it,
+                        onClick = { vm.mode(it) },
+                        label = { Text(it) },
+                        shape = CircleShape,
+                        colors =
+                            FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = colors.primaryContainer,
+                                selectedLabelColor = colors.primary,
+                            ),
+                    )
                 }
             }
         }
@@ -202,7 +224,9 @@ fun Account(s: State, vm: TravelViewModel, mode: String) {
 fun Ticket(s: State, vm: TravelViewModel) {
     val t = s.trip
     if (t == null) {
-        if (s.busy) TicketPlaceholder() else Action("Check booking") { vm.details() }
+        Column(Modifier.fillMaxSize().background(colors.background).padding(gap)) {
+            if (s.busy) TicketPlaceholder() else Action("Check booking") { vm.details() }
+        }
         return
     }
     var waiting by remember(t.id) { mutableStateOf(true) }
@@ -218,13 +242,15 @@ fun Ticket(s: State, vm: TravelViewModel) {
             verticalArrangement = Arrangement.Center,
         ) {
             CircularProgressIndicator(
-                Modifier.size(152.dp),
+                Modifier.size(140.dp),
                 strokeWidth = 10.dp,
+                color = colors.primary,
                 trackColor = colors.primaryContainer,
             )
-            Spacer(Modifier.height(38.dp))
+            Spacer(Modifier.height(34.dp))
             Title("Confirming your booking…")
-            Text("We’ve received your payment")
+            Spacer(Modifier.height(6.dp))
+            Note("We’ve received your payment")
         }
         return
     }
@@ -233,10 +259,16 @@ fun Ticket(s: State, vm: TravelViewModel) {
         return
     }
     var section by rememberSaveable(t.id) { mutableIntStateOf(0) }
-    Column {
-        PrimaryTabRow(selectedTabIndex = section) {
-            listOf("Ticket", "Updates", "Boarding").forEachIndexed { index, label ->
-                Tab(selected = section == index, onClick = { section = index }, text = { Text(label) })
+    Column(Modifier.fillMaxSize().background(colors.background)) {
+        Surface(color = colors.surface, shadowElevation = 1.dp) {
+            PrimaryTabRow(selectedTabIndex = section, containerColor = colors.surface) {
+                listOf("Ticket", "Updates", "Boarding").forEachIndexed { index, label ->
+                    Tab(
+                        selected = section == index,
+                        onClick = { section = index },
+                        text = { Text(label, fontWeight = FontWeight.SemiBold) },
+                    )
+                }
             }
         }
         if (section != 0) {
@@ -246,16 +278,25 @@ fun Ticket(s: State, vm: TravelViewModel) {
                         if (section == 2) BoardingDetails(t)
                         else {
                             Title(t.operatorName)
-                            Text(t.status.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() })
+                            Text(
+                                t.status.lowercase().replace('_', ' ').replaceFirstChar {
+                                    it.uppercase()
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                            )
                             if (s.cached) Note("Saved copy • Refresh online for current status")
-                            if (t.status == "CONFIRMED") Note("Live vehicle location is unavailable for this booking.")
+                            if (t.status == "CONFIRMED") {
+                                Note("Live vehicle location is unavailable for this booking.")
+                            }
                             t.refunds.forEach { Text("Refund ₹${it.amount.content} • ${it.status}") }
                             Action("Refresh status", !s.busy) { vm.details() }
                         }
                     }
                 }
             }
-        } else TicketBody(t, s, vm)
+        } else {
+            TicketBody(t, s, vm)
+        }
     }
 }
 
@@ -263,16 +304,7 @@ fun Ticket(s: State, vm: TravelViewModel) {
 private fun TicketPlaceholder() {
     Column(Modifier.padding(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
-        Surface(shape = curves, color = colors.surface) {
-            Column {
-                Spacer(Modifier.fillMaxWidth().height(138.dp).background(colors.primaryContainer))
-                repeat(3) {
-                    Spacer(Modifier.padding(gap).fillMaxWidth(if (it == 0) .7f else .4f)
-                        .height(18.dp).background(colors.surfaceVariant, CircleShape))
-                }
-            }
-        }
-        repeat(3) { Spacer(Modifier.fillMaxWidth().height(64.dp).background(colors.surfaceVariant, curves)) }
+        Loading(3)
     }
 }
 
@@ -280,35 +312,46 @@ private fun TicketPlaceholder() {
 private fun TicketBody(t: Trip, s: State, vm: TravelViewModel) {
     val confirmed = t.status == "CONFIRMED"
     Column(
-        Modifier.verticalScroll(rememberScrollState()).padding(gap),
-        verticalArrangement = Arrangement.spacedBy(gap),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(gap),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (s.cached) {
             Note("Saved copy • Refresh for current ticket and refund details.")
         } else if (t.needsUpdates) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-            Note(
-                when {
-                    t.status == "PAYMENT_PENDING" ->
-                        "Checking payment automatically. If debited, wait for confirmation before paying again."
-                    t.awaitingOperator ->
-                        "Payment received. Waiting for the operator to confirm your seats."
-                    t.status == "CANCELLATION_REQUESTED" ->
-                        "Cancellation requested. Wait for the operator before making another booking."
-                    t.status == "REFUND_PENDING" ->
-                        "Refund in progress. Check the amount and destination below."
-                    else -> "Checking for updates automatically…"
+            Surface(shape = curves, color = extras.warningSoft) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(
+                        when {
+                            t.status == "PAYMENT_PENDING" ->
+                                "Checking payment automatically. If debited, wait for confirmation before paying again."
+                            t.awaitingOperator ->
+                                "Payment received. Waiting for the operator to confirm your seats."
+                            t.status == "CANCELLATION_REQUESTED" ->
+                                "Cancellation requested. Wait for the operator before making another booking."
+                            t.status == "REFUND_PENDING" ->
+                                "Refund in progress. Check the amount and destination below."
+                            else -> "Checking for updates automatically…"
+                        },
+                        fontSize = 13.sp,
+                        color = colors.onSurface,
+                    )
                 }
-            )
+            }
         }
-        androidx.compose.animation.AnimatedVisibility(
+        AnimatedVisibility(
             visibleState = remember(t.id) {
-                androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true }
+                androidx.compose.animation.core.MutableTransitionState(false).apply {
+                    targetState = true
+                }
             },
             enter = fadeIn() + slideInVertically { it / 12 },
-        ) { JourneyCard(t, s, vm) }
-        if (confirmed && !s.cached && t.journeyDate.take(10) >= today().toString())
+        ) {
+            JourneyCard(t, s, vm)
+        }
+        if (confirmed && !s.cached && t.journeyDate.take(10) >= today().toString()) {
             AddTripToCalendar(t)
+        }
         t.refunds.forEach {
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -323,31 +366,55 @@ private fun TicketBody(t: Trip, s: State, vm: TravelViewModel) {
                 )
             }
         }
-        if (t.status == "HOLD_EXPIRED")
+        if (t.status == "HOLD_EXPIRED") {
             Note("The seat hold expired. Check any debit before booking again.")
-        if (t.status == "PAYMENT_FAILED")
+        }
+        if (t.status == "PAYMENT_FAILED") {
             Note(
                 "Payment failed. No ticket was issued. Check any debit with your bank before booking again."
             )
-        if (t.status == "BOOKING_FAILED")
+        }
+        if (t.status == "BOOKING_FAILED") {
             Note(
                 "The operator could not confirm your ticket. Check refund details or contact booking help."
             )
-        if (t.id == s.resumableId && !s.cached && !s.uncertain)
-            OutlinedButton(vm::resumePayment, Modifier.fillMaxWidth(), enabled = !s.busy) {
-                Text("Resume original payment")
+        }
+        if (t.id == s.resumableId && !s.cached && !s.uncertain) {
+            OutlinedButton(
+                onClick = vm::resumePayment,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = CircleShape,
+                enabled = !s.busy,
+            ) {
+                Text("Resume original payment", fontWeight = FontWeight.Bold)
             }
+        }
         Action("Check latest status", !s.busy) { vm.details() }
-        if (!t.needsUpdates && t.fromCityId != null && t.toCityId != null)
-            OutlinedButton({ vm.rebook(t) }, Modifier.fillMaxWidth(), enabled = !s.busy) {
-                Text("Book this route again")
+        if (!t.needsUpdates && t.fromCityId != null && t.toCityId != null) {
+            OutlinedButton(
+                onClick = { vm.rebook(t) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = CircleShape,
+                enabled = !s.busy,
+            ) {
+                Text("Book this route again", fontWeight = FontWeight.SemiBold)
             }
-        if (confirmed && !s.cached && t.journeyDate.take(10) >= today().toString())
-            OutlinedButton(vm::quote, Modifier.fillMaxWidth(), enabled = !s.busy && !s.uncertain) {
-                Text("Review cancellation")
+        }
+        if (confirmed && !s.cached && t.journeyDate.take(10) >= today().toString()) {
+            OutlinedButton(
+                onClick = vm::quote,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = CircleShape,
+                enabled = !s.busy && !s.uncertain,
+            ) {
+                Text("Review cancellation", fontWeight = FontWeight.SemiBold)
             }
-        TextButton({ vm.go(Page.Help) }) { Text("Booking help") }
+        }
+        TextButton({ vm.go(Page.Help) }, Modifier.align(Alignment.CenterHorizontally)) {
+            Text("Booking help")
+        }
     }
+
     var refundToWallet by rememberSaveable(t.id) { mutableStateOf(false) }
     s.quote?.let { q ->
         val seatsSummary = t.seats.joinToString(", ") { it.seatNo }
@@ -357,7 +424,10 @@ private fun TicketBody(t: Trip, s: State, vm: TravelViewModel) {
                 Title(if (q.IsCancellable) "Cancel entire ticket?" else "Cancellation unavailable")
             },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     if (q.IsCancellable) {
                         if (seatsSummary.isNotBlank()) {
                             Text("All seats on this ticket ($seatsSummary) will be cancelled.")
@@ -380,13 +450,14 @@ private fun TicketBody(t: Trip, s: State, vm: TravelViewModel) {
                 }
             },
             confirmButton = {
-                if (q.IsCancellable)
+                if (q.IsCancellable) {
                     TextButton(
                         { vm.cancel(refundToWallet = refundToWallet && s.signed) },
                         enabled = !s.busy && !s.writing,
                     ) {
                         Text("Cancel ticket")
                     }
+                }
             },
             dismissButton = {
                 TextButton(vm::clear, enabled = !s.busy && !s.writing) { Text("Keep booking") }
@@ -410,8 +481,12 @@ fun Help(s: State, vm: TravelViewModel) {
         vm.closeRequest()
     }
     androidx.activity.compose.BackHandler(writing && !s.busy) { close() }
+
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(gap),
+        Modifier.fillMaxSize()
+            .background(colors.background)
+            .verticalScroll(rememberScrollState())
+            .padding(gap),
         verticalArrangement = Arrangement.spacedBy(gap),
     ) {
         if (writing) {
@@ -419,7 +494,7 @@ fun Help(s: State, vm: TravelViewModel) {
             if (s.receipt != null) {
                 Panel {
                     Title("Request received")
-                    Text(s.receipt)
+                    Text(s.receipt, fontWeight = FontWeight.Bold)
                     Note("Keep this reference for follow-up.")
                     Action("Done") { close() }
                 }
@@ -431,7 +506,7 @@ fun Help(s: State, vm: TravelViewModel) {
                     Note("${thread.ticketNumber} • ${thread.status}")
                     Text(thread.description)
                     thread.replies.forEach {
-                        HorizontalDivider()
+                        HorizontalDivider(color = colors.outlineVariant)
                         Note(if (it.authorType == "CUSTOMER") "You" else "AiBus support")
                         Text(it.message)
                     }
@@ -441,14 +516,29 @@ fun Help(s: State, vm: TravelViewModel) {
             Panel {
                 if (thread == null) {
                     Title("What do you need help with?")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("BOOKING", "PAYMENT", "REFUND", "CANCELLATION", "ACCOUNT", "OTHER").forEach { item ->
-                            FilterChip(category == item, { category = item }, {
-                                Text(item.lowercase().replaceFirstChar { it.uppercase() })
-                            })
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf("BOOKING", "PAYMENT", "REFUND", "CANCELLATION", "ACCOUNT", "OTHER")
+                            .forEach { item ->
+                                FilterChip(
+                                    selected = category == item,
+                                    onClick = { category = item },
+                                    label = {
+                                        Text(
+                                            item.lowercase().replaceFirstChar { it.uppercase() }
+                                        )
+                                    },
+                                    shape = CircleShape,
+                                )
+                            }
+                    }
+                    if (!s.signed) {
+                        Field("Contact email", email, KeyboardType.Email) {
+                            email = it.trim().take(254)
                         }
                     }
-                    if (!s.signed) Field("Contact email", email, KeyboardType.Email) { email = it.trim().take(254) }
                 }
                 OutlinedTextField(
                     value = message,
@@ -457,46 +547,161 @@ fun Help(s: State, vm: TravelViewModel) {
                     enabled = !s.busy,
                     minLines = 4,
                     maxLines = 8,
+                    shape = RoundedCornerShape(12.dp),
                     label = { Text(if (thread == null) "Describe the issue" else "Your reply") },
                     supportingText = { Text("${message.length} / 2000") },
                 )
-                Note("Include your booking reference if relevant. Never share OTPs, passwords or card numbers.")
-                Action(if (thread == null) "Send request" else "Send reply",
-                    !s.busy && message.trim().length >= (if (thread == null) 10 else 2) &&
-                        (s.signed || android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches())) {
+                Note(
+                    "Include your booking reference if relevant. Never share OTPs, passwords or card numbers."
+                )
+                Action(
+                    if (thread == null) "Send request" else "Send reply",
+                    !s.busy &&
+                        message.trim().length >= (if (thread == null) 10 else 2) &&
+                        (s.signed || android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()),
+                ) {
                     vm.contactSupport(category, message, email)
                 }
             }
         } else {
-            Title("How can we help?")
-            Panel {
-                listOf(
-                    "Paid but waiting for a ticket?" to "Check the latest booking status. If money was debited, avoid paying again while confirmation is pending.",
-                    "Cancellations and refunds" to "Open your confirmed ticket to review the fee and refund quote. Each payment method has a separate refund status.",
-                    "Can’t find a trip?" to "Use Search ticket in My bookings. Guests can enter their booking reference and the phone or email used at checkout.",
-                ).forEach { (question, answer) ->
-                    var expanded by rememberSaveable { mutableStateOf(false) }
-                    Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(question, Modifier.weight(1f))
-                        Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                            if (expanded) "Collapse" else "Expand")
+            // RedBus-style latest trip help card (06_help.png)
+            val latestTrip = s.trip ?: s.trips.firstOrNull()
+            if (latestTrip != null) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Need help with this trip?",
+                        Modifier.weight(1f),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    TextButton({ vm.go(Page.Trips) }) {
+                        Text("View all", fontWeight = FontWeight.Bold)
                     }
-                    AnimatedVisibility(expanded) { Text(answer, color = colors.onSurfaceVariant) }
                 }
-                Action("View bookings") { vm.go(Page.Trips) }
+                Surface(
+                    onClick = { vm.details(latestTrip) },
+                    shape = curves,
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    shadowElevation = 2.dp,
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Brand(30.dp)
+                            Spacer(Modifier.weight(1f))
+                            Icon(Icons.Outlined.PeopleOutline, null, Modifier.size(16.dp))
+                            Text(" ${latestTrip.seats.size.coerceAtLeast(1)}", fontSize = 13.sp)
+                        }
+                        Title(latestTrip.title)
+                        Note(
+                            "${latestTrip.journeyDate.take(10)} • ${latestTrip.pickupTime.clockTime()}"
+                        )
+                        Note("Bus · ${latestTrip.operatorName}")
+                    }
+                }
+            } else {
+                Text("How can we help?", fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
-            OutlinedButton({ vm.closeRequest(); compose = true }, Modifier.fillMaxWidth(), enabled = !s.busy) {
-                Text("Contact support")
+
+            // Recent issues section
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Recent issues",
+                    Modifier.weight(1f),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (s.signed) {
+                    TextButton(vm::requests, enabled = !s.busy) {
+                        Text("My support requests", fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
-            if (s.signed) {
-                TextButton(vm::requests, enabled = !s.busy) { Text("My support requests") }
+            if (s.requests.isEmpty()) {
+                Surface(
+                    Modifier.fillMaxWidth(),
+                    shape = curves,
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 20.dp, horizontal = gap),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            Modifier.size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.secondaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Outlined.FolderOpen,
+                                null,
+                                tint = colors.secondary,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                        Text("No recent issues", fontWeight = FontWeight.Medium)
+                    }
+                }
+            } else {
                 s.requests.forEach { request ->
                     Panel(Modifier.clickable(enabled = !s.busy) { vm.request(request.id) }) {
                         Title(request.subject)
                         Note("${request.ticketNumber} • ${request.status}")
                     }
                 }
+            }
+
+            Text("FAQ", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Panel {
+                listOf(
+                        "Paid but waiting for a ticket?" to
+                            "Check the latest booking status. If money was debited, avoid paying again while confirmation is pending.",
+                        "Cancellations and refunds" to
+                            "Open your confirmed ticket to review the fee and refund quote. Each payment method has a separate refund status.",
+                        "Can’t find a trip?" to
+                            "Use Search ticket in My bookings. Guests can enter their booking reference and the phone or email used at checkout.",
+                    )
+                    .forEachIndexed { idx, (question, answer) ->
+                        var expanded by rememberSaveable { mutableStateOf(false) }
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { expanded = !expanded }
+                                .heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(question, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                            Icon(
+                                if (expanded) Icons.Outlined.ExpandLess
+                                else Icons.Outlined.ExpandMore,
+                                if (expanded) "Collapse" else "Expand",
+                            )
+                        }
+                        AnimatedVisibility(expanded) {
+                            Text(answer, color = colors.onSurfaceVariant, fontSize = 13.sp)
+                        }
+                        if (idx < 2) HorizontalDivider(color = colors.outlineVariant)
+                    }
+                Action("View bookings") { vm.go(Page.Trips) }
+            }
+            OutlinedButton(
+                onClick = {
+                    vm.closeRequest()
+                    compose = true
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                shape = CircleShape,
+                enabled = !s.busy,
+            ) {
+                Text("Contact support", fontWeight = FontWeight.Bold)
             }
         }
     }

@@ -13,7 +13,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -21,24 +20,25 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
-import androidx.core.net.toUri
 import androidx.core.graphics.createBitmap
+import androidx.core.net.toUri
 import com.worknai.aibus.domain.*
 import com.worknai.aibus.feature.*
 import com.worknai.aibus.feature.State
 import com.worknai.aibus.ui.*
 import java.io.File
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.*
@@ -119,7 +119,7 @@ fun TicketDocument(t: Trip, vm: TravelViewModel, close: () -> Unit) {
         { if (!saving) close() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(Modifier.fillMaxSize()) {
+        Surface(Modifier.fillMaxSize(), color = colors.surface) {
             Column(
                 Modifier.safeDrawingPadding().padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -167,44 +167,48 @@ fun TicketDocument(t: Trip, vm: TravelViewModel, close: () -> Unit) {
                         }
                     } else if (notice == null) Loading(2)
                 }
-                if (pages > 1)
+                if (pages > 1) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton({ index-- }, enabled = index > 0) { Text("Previous") }
                         Text("${index+1} / $pages")
                         TextButton({ index++ }, enabled = index + 1 < pages) { Text("Next") }
                     }
+                }
                 notice?.let { Text(it) }
                 val src = file
                 if (src == null && notice != null) Action("Retry") { attempt++ }
-                if (src != null)
+                if (src != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
-                            {
+                            onClick = {
                                 try {
                                     shareTicket(context, src)
                                 } catch (e: Exception) {
                                     notice = "Could not open sharing."
                                 }
                             },
-                            Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            shape = CircleShape,
                             enabled = !saving,
                         ) {
                             Text("Share PDF")
                         }
                         Button(
-                            {
+                            onClick = {
                                 try {
                                     save.launch("AiBus-ticket.pdf")
                                 } catch (e: Exception) {
                                     notice = "No document picker available."
                                 }
                             },
-                            Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            shape = CircleShape,
                             enabled = !saving,
                         ) {
                             Text(if (saving) "Saving…" else "Download PDF")
                         }
                     }
+                }
             }
         }
     }
@@ -214,20 +218,28 @@ fun TicketDocument(t: Trip, vm: TravelViewModel, close: () -> Unit) {
 private fun Stop(city: String, place: String, time: String) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Title(city)
-            Text(place, style = MaterialTheme.typography.bodySmall)
+            Text(city, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
+            Text(
+                place,
+                fontSize = 12.sp,
+                color = Color.White.copy(alpha = 0.8f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
+        Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End) {
-            Title(time.clockTime())
-            if (time.length >= 10)
+            Text(time.clockTime(), fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color.White)
+            if (time.length >= 10) {
                 Text(
                     runCatching {
-                            LocalDate.parse(time.take(10))
-                                .format(DateTimeFormatter.ofPattern("EEE, d MMM"))
-                        }
-                        .getOrDefault(""),
-                    style = MaterialTheme.typography.bodySmall,
+                        LocalDate.parse(time.take(10))
+                            .format(DateTimeFormatter.ofPattern("EEE, d MMM"))
+                    }.getOrDefault(""),
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.8f),
                 )
+            }
         }
     }
 }
@@ -240,7 +252,7 @@ fun JourneyCard(t: Trip, s: State, vm: TravelViewModel) {
     val status =
         when (t.status) {
             "CONFIRMED" ->
-                if (t.journeyDate.take(10) < today().toString()) "Past trip"
+                if (t.journeyDate.take(10) < today().toString()) "Trip completed"
                 else "Booking confirmed"
             "CANCELLED" -> "Booking cancelled"
             "HELD",
@@ -250,54 +262,88 @@ fun JourneyCard(t: Trip, s: State, vm: TravelViewModel) {
             "BOOKING_REQUESTED" -> "Confirmation pending"
             else -> t.status.replace('_', ' ')
         }
-    Surface(shape = curves, shadowElevation = 3.dp) {
+
+    Surface(
+        shape = curves,
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
+        shadowElevation = 3.dp,
+    ) {
         Column(Modifier.fillMaxWidth().animateContentSize()) {
             TicketHeader(t, status)
             Column(Modifier.padding(gap), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { Title(t.operatorName) }
-                    Brand(40.dp)
-                }
-                Note(
-                    listOf(
-                            t.busType.replace('_', ' ').lowercase().replaceFirstChar {
-                                it.uppercase()
-                            },
-                            "${t.seats.size} " + if (t.seats.size == 1) "seat" else "seats",
+                    Column(Modifier.weight(1f)) {
+                        Title(t.operatorName)
+                        Note(
+                            listOf(
+                                    t.busType.replace('_', ' ').lowercase().replaceFirstChar {
+                                        it.uppercase()
+                                    },
+                                    "${t.seats.size} " + if (t.seats.size == 1) "seat" else "seats",
+                                )
+                                .filter { it.isNotBlank() }
+                                .joinToString("  •  ")
                         )
-                        .filter { it.isNotBlank() }
-                        .joinToString("  •  ")
-                )
+                    }
+                    Brand(38.dp)
+                }
                 if (s.cached) Note("Saved copy • Refresh online to verify status")
                 t.passengers.forEach { r ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(r.name, Modifier.weight(1f))
-                        Surface(shape = CircleShape, color = colors.tertiaryContainer) {
-                            Text(r.seatNo, Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+                        Text(r.name, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                        Surface(shape = RoundedCornerShape(6.dp), color = colors.secondaryContainer) {
+                            Text(
+                                r.seatNo,
+                                Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onSecondaryContainer,
+                            )
                         }
                     }
                 }
-                if (t.passengers.isEmpty()) Text("Seats   " + t.seats.joinToString { it.seatNo })
-                HorizontalDivider()
-                Text("Fare   ₹${t.totalFare.content}")
+                if (t.passengers.isEmpty() && t.seats.isNotEmpty()) {
+                    Text("Seats   " + t.seats.joinToString { it.seatNo })
+                }
+                HorizontalDivider(color = colors.outlineVariant)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Note("Total fare")
+                    Text("₹${t.totalFare.content}", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                }
                 t.discountAmount
                     ?.content
                     ?.takeIf { (it.toDoubleOrNull() ?: 0.0) > 0 }
-                    ?.let { Text("Offer savings   ₹$it") }
+                    ?.let {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Offer savings", color = extras.success, fontSize = 13.sp)
+                            Text("₹$it", color = extras.success, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
                 if (t.providerTicketNo != null || t.providerPnrNo != null) {
                     TextButton({ expanded = !expanded }, Modifier.fillMaxWidth()) {
-                        Text(if (expanded) "Hide ticket details" else "View ticket details")
+                        Text(
+                            if (expanded) "Hide ticket details" else "View ticket details",
+                            fontWeight = FontWeight.Bold,
+                            textDecoration = TextDecoration.Underline,
+                        )
                     }
-                    if (expanded)
+                    if (expanded) {
                         Dialog({ expanded = false }) {
                             Column(
                                 Modifier.verticalScroll(rememberScrollState()),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                IconButton({ expanded = false }) {
-                                    Icon(Icons.Outlined.Close, "Close ticket", tint = Color.White)
+                                Surface(
+                                    modifier = Modifier.align(Alignment.End).padding(bottom = 8.dp),
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.55f),
+                                ) {
+                                    IconButton({ expanded = false }) {
+                                        Icon(Icons.Outlined.Close, "Close ticket", tint = Color.White)
+                                    }
                                 }
-                                Surface(shape = curves) {
+                                Surface(shape = curves, color = colors.surface) {
                                     Column {
                                         TicketHeader(t, status)
                                         Column(
@@ -311,11 +357,11 @@ fun JourneyCard(t: Trip, s: State, vm: TravelViewModel) {
                                                     .lowercase()
                                                     .replaceFirstChar { it.uppercase() }
                                             )
-                                            HorizontalDivider()
+                                            HorizontalDivider(color = colors.outlineVariant)
                                             t.passengers.forEach { passenger ->
-                                                Row {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
                                                     Column(Modifier.weight(1f)) {
-                                                        Text(passenger.name)
+                                                        Text(passenger.name, fontWeight = FontWeight.Medium)
                                                         Note(
                                                             listOfNotNull(
                                                                     passenger.gender.takeIf {
@@ -331,20 +377,18 @@ fun JourneyCard(t: Trip, s: State, vm: TravelViewModel) {
                                                     Title(passenger.seatNo)
                                                 }
                                             }
-                                            HorizontalDivider()
+                                            HorizontalDivider(color = colors.outlineVariant)
                                             listOf(
                                                     "Ticket" to t.providerTicketNo,
                                                     "PNR" to t.providerPnrNo,
                                                 )
                                                 .forEach { (label, value) ->
-                                                    if (value != null)
-                                                        Row(
-                                                            verticalAlignment =
-                                                                Alignment.CenterVertically
-                                                        ) {
+                                                    if (value != null) {
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
                                                             Text(
                                                                 "$label   $value",
                                                                 Modifier.weight(1f),
+                                                                fontWeight = FontWeight.Medium,
                                                             )
                                                             IconButton({
                                                                 context
@@ -366,6 +410,7 @@ fun JourneyCard(t: Trip, s: State, vm: TravelViewModel) {
                                                                 )
                                                             }
                                                         }
+                                                    }
                                                 }
                                             Title("Fare   ₹${t.totalFare.content}")
                                         }
@@ -375,11 +420,12 @@ fun JourneyCard(t: Trip, s: State, vm: TravelViewModel) {
                                 val shareScope = rememberCoroutineScope()
                                 var sharing by remember { mutableStateOf(false) }
                                 var error by remember { mutableStateOf(false) }
-                                if (error)
+                                if (error) {
                                     Text(
                                         "Unable to share. Check your connection and try again.",
                                         color = Color.White,
                                     )
+                                }
                                 Action(
                                     if (sharing) "Preparing ticket…" else "Share your ticket",
                                     !sharing && !s.cached && !s.busy && !t.missingCodes,
@@ -400,13 +446,16 @@ fun JourneyCard(t: Trip, s: State, vm: TravelViewModel) {
                                 }
                             }
                         }
-                    if (!t.missingCodes)
+                    }
+                    if (!t.missingCodes) {
                         Action("View PDF", !s.cached && !s.busy) { document = true }
+                    }
                 }
-                if (status == "Confirmation pending")
+                if (status == "Confirmation pending") {
                     Note(
                         "Check the status before paying again. Travel only with a confirmed ticket."
                     )
+                }
             }
         }
     }
@@ -419,32 +468,46 @@ private fun TicketHeader(t: Trip, status: String) {
         Column(
             Modifier.fillMaxWidth()
                 .background(
-                    androidx.compose.ui.graphics.Brush.horizontalGradient(
-                        listOf(Color(0xff18356c), Color(0xff502052), Color(0xff880039))
+                    Brush.horizontalGradient(
+                        listOf(Color(0xff23252c), Color(0xff2d2f38), Color(0xff42232f))
                     )
                 )
                 .padding(gap),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            val duration = remember(t.pickupTime, t.dropoffTime) {
-                runCatching {
-                    fun local(value: String) = java.time.LocalDateTime.parse(value.take(16).replace(' ', 'T'))
-                    java.time.Duration.between(local(t.pickupTime), local(t.dropoffTime)).toMinutes()
-                }.getOrNull()?.takeIf { it > 0 }
-            }
+            val duration =
+                remember(t.pickupTime, t.dropoffTime) {
+                    runCatching {
+                        fun local(value: String) =
+                            java.time.LocalDateTime.parse(value.take(16).replace(' ', 'T'))
+                        java.time.Duration.between(local(t.pickupTime), local(t.dropoffTime))
+                            .toMinutes()
+                    }.getOrNull()?.takeIf { it > 0 }
+                }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(t.bookingNumber, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
-                duration?.let { Text("${it / 60}h ${it % 60}m", style = MaterialTheme.typography.labelMedium) }
+                Text(
+                    t.bookingNumber,
+                    Modifier.weight(1f),
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.85f),
+                )
+                duration?.let {
+                    Text(
+                        "${it / 60}h ${it % 60}m",
+                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.85f),
+                    )
+                }
             }
             Stop(t.fromCityName, t.pickupLocation, t.pickupTime)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                HorizontalDivider(Modifier.weight(1f), color = Color.Gray)
-                Icon(Icons.Outlined.DirectionsBus, null, Modifier.size(18.dp))
-                Text(status, fontWeight = FontWeight.Bold)
-                HorizontalDivider(Modifier.weight(1f), color = Color.Gray)
+                HorizontalDivider(Modifier.weight(1f), color = Color.White.copy(alpha = 0.25f))
+                Icon(Icons.Outlined.DirectionsBus, null, Modifier.size(18.dp), tint = Color.White)
+                Text(status, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
+                HorizontalDivider(Modifier.weight(1f), color = Color.White.copy(alpha = 0.25f))
             }
             Stop(t.toCityName, t.dropoffLocation, t.dropoffTime)
         }
@@ -457,18 +520,17 @@ fun AddTripToCalendar(t: Trip) {
     val times =
         remember(t.pickupTime, t.dropoffTime) {
             runCatching {
-                    fun millis(time: String) =
-                        java.time.LocalDateTime.parse(time.take(16).replace(' ', 'T'))
-                            .atZone(java.time.ZoneId.of("Asia/Kolkata"))
-                            .toInstant()
-                            .toEpochMilli()
-                    millis(t.pickupTime) to millis(t.dropoffTime)
-                }
-                .getOrNull()
+                fun millis(time: String) =
+                    java.time.LocalDateTime.parse(time.take(16).replace(' ', 'T'))
+                        .atZone(java.time.ZoneId.of("Asia/Kolkata"))
+                        .toInstant()
+                        .toEpochMilli()
+                millis(t.pickupTime) to millis(t.dropoffTime)
+            }.getOrNull()
         } ?: return
     if (times.second <= times.first || times.first <= System.currentTimeMillis()) return
-    OutlinedButton(
-        {
+    Surface(
+        onClick = {
             val insert =
                 Intent(Intent.ACTION_INSERT, android.provider.CalendarContract.Events.CONTENT_URI)
                     .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, times.first)
@@ -490,10 +552,23 @@ fun AddTripToCalendar(t: Trip) {
                     .show()
             }
         },
-        Modifier.fillMaxWidth(),
+        shape = curves,
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
-        Icon(Icons.Outlined.CalendarMonth, null)
-        Text("  Add trip to calendar")
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = gap, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.CalendarMonth, null, Modifier.size(20.dp))
+            Text(
+                "Add trip to calendar",
+                Modifier.weight(1f).padding(horizontal = 12.dp),
+                fontWeight = FontWeight.SemiBold,
+                textDecoration = TextDecoration.Underline,
+            )
+            Icon(Icons.Outlined.Add, null, Modifier.size(20.dp))
+        }
     }
 }
 
@@ -532,22 +607,36 @@ private suspend fun fetchTicket(
 @Composable
 fun BoardingDetails(t: Trip) {
     val context = LocalContext.current
-    val details = listOf("address", "landmark").mapNotNull { key ->
-        (t.pickupSnapshot?.get(key) as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
-    }.distinct()
+    val details =
+        listOf("address", "landmark")
+            .mapNotNull { key ->
+                (t.pickupSnapshot?.get(key) as? JsonPrimitive)
+                    ?.contentOrNull
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+            }
+            .distinct()
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Title(t.pickupLocation.ifBlank { t.fromCityName })
         details.forEach { Text(it) }
         Text("${t.fromCityName} • ${t.pickupTime.clockTime()}")
         Note(t.pickupTime.takeIf { it.length >= 10 }?.take(10) ?: t.journeyDate.take(10))
-        OutlinedButton({
-            val place = android.net.Uri.encode("${t.pickupLocation}, ${t.fromCityName}")
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, "geo:0,0?q=$place".toUri()))
-            } catch (_: android.content.ActivityNotFoundException) {
-                android.widget.Toast.makeText(context, "No maps app available", android.widget.Toast.LENGTH_SHORT).show()
-            }
-        }) {
+        OutlinedButton(
+            onClick = {
+                val place = android.net.Uri.encode("${t.pickupLocation}, ${t.fromCityName}")
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, "geo:0,0?q=$place".toUri()))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    android.widget.Toast.makeText(
+                            context,
+                            "No maps app available",
+                            android.widget.Toast.LENGTH_SHORT,
+                        )
+                        .show()
+                }
+            },
+            shape = CircleShape,
+        ) {
             Icon(Icons.Outlined.LocationOn, null)
             Spacer(Modifier.width(4.dp))
             Text("Find on map")

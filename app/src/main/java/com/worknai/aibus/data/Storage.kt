@@ -15,6 +15,7 @@ import javax.crypto.*
 import javax.crypto.spec.GCMParameterSpec
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
@@ -43,9 +44,18 @@ private val Context.preferences by
         corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
     )
 
+interface TravelStore {
+    val theme: Flow<String>
+    suspend fun setTheme(value: String)
+    val routes: Routes
+    fun cleanTickets(all: Boolean = false)
+    fun write(name: String, value: String?)
+    fun read(name: String): String?
+}
+
 @Singleton
-class Storage @Inject constructor(@param:ApplicationContext private val context: Context) {
-    fun cleanTickets(all: Boolean = false) {
+class Storage @Inject constructor(@param:ApplicationContext private val context: Context) : TravelStore {
+    override fun cleanTickets(all: Boolean) {
         val cutoff = System.currentTimeMillis() - 3600000
         java.io
             .File(context.cacheDir, "ticket-share")
@@ -55,14 +65,14 @@ class Storage @Inject constructor(@param:ApplicationContext private val context:
     }
 
     private val mode = stringPreferencesKey("mode")
-    val theme =
+    override val theme =
         context.preferences.data.catch { emit(emptyPreferences()) }.map { it[mode] ?: "System" }
 
-    suspend fun setTheme(value: String) {
+    override suspend fun setTheme(value: String) {
         context.preferences.edit { it[mode] = value }
     }
 
-    val routes by lazy {
+    override val routes by lazy {
         Room.databaseBuilder(context, TravelDb::class.java, "routes.db")
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
@@ -86,7 +96,7 @@ class Storage @Inject constructor(@param:ApplicationContext private val context:
                 .generateKey()
     }
 
-    fun write(name: String, value: String?) {
+    override fun write(name: String, value: String?) {
         val critical =
             name in setOf("tokens", "checkoutHold", "pending", "guest", "guestCheckoutHold", "guestPending")
         if (value == null) {
@@ -113,7 +123,7 @@ class Storage @Inject constructor(@param:ApplicationContext private val context:
         } else if (sealed != null) prefs.edit { putString(name, sealed) }
     }
 
-    fun read(name: String): String? {
+    override fun read(name: String): String? {
         val encoded = prefs.getString(name, null) ?: return null
         return runCatching {
                 val bytes = Base64.decode(encoded, Base64.NO_WRAP)

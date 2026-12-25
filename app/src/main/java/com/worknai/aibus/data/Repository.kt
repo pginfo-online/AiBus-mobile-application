@@ -14,7 +14,12 @@ import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 @Singleton
-class Repository @Inject constructor(private val storage: Storage) {
+class Repository
+internal constructor(
+    private val storage: TravelStore,
+    private val baseUrl: String,
+) {
+    @Inject constructor(storage: Storage) : this(storage, BuildConfig.API)
     val theme = storage.theme
 
     suspend fun theme(mode: String) = storage.setTheme(mode)
@@ -103,7 +108,7 @@ class Repository @Inject constructor(private val storage: Storage) {
 
     private fun createApi(client: OkHttpClient): Api =
         Retrofit.Builder()
-            .baseUrl(BuildConfig.API)
+            .baseUrl(baseUrl)
             .client(client)
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
@@ -113,7 +118,7 @@ class Repository @Inject constructor(private val storage: Storage) {
     fun listen(id: String, status: String, wake: () -> Unit): okhttp3.Call {
         val request =
             okhttp3.Request.Builder()
-                .url(BuildConfig.API + "bookings/$id/events")
+                .url(baseUrl + "bookings/$id/events")
                 .header("Accept", "text/event-stream")
                 .build()
         val call = client.newCall(request)
@@ -345,16 +350,23 @@ class Repository @Inject constructor(private val storage: Storage) {
 
     suspend fun profile() = read { api.profile().value() }
 
-    private val cityCache = android.util.LruCache<String, Pair<Long, List<City>>>(24)
+    suspend fun wallet() = read { api.wallet().value() }
+
+    private val cityCache =
+        object : LinkedHashMap<String, Pair<Long, List<City>>>(24, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, Pair<Long, List<City>>>?
+            ) = size > 24
+        }
 
     suspend fun cities(q: String, force: Boolean = false): List<City> {
         val key = q.lowercase()
-        val now = android.os.SystemClock.elapsedRealtime()
-        cityCache.get(key)?.let { (time, cities) ->
+        val now = System.nanoTime() / 1_000_000
+        synchronized(cityCache) { cityCache[key] }?.let { (time, cities) ->
             if (!force && now - time < 300_000) return cities
         }
         val result = read { api.cities(q).value().distinctBy { it.providerCityId } }
-        if (result.isNotEmpty()) cityCache.put(key, now to result)
+        if (result.isNotEmpty()) synchronized(cityCache) { cityCache[key] = now to result }
         return result
     }
 

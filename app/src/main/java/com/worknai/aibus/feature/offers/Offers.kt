@@ -1,6 +1,5 @@
 package com.worknai.aibus.feature.offers
 
-import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -12,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
@@ -27,10 +27,17 @@ import kotlinx.coroutines.ensureActive
 @Composable
 fun Deal(o: Offer, modifier: Modifier = Modifier, open: () -> Unit) {
     val percent = o.type == "PERCENTAGE"
-    val bg = if (percent) colors.tertiaryContainer else colors.primaryContainer
-    val ink = if (percent) colors.onTertiaryContainer else colors.onPrimaryContainer
-    Surface(onClick = open, modifier = modifier, shape = curves, color = bg, contentColor = ink) {
-        Column(Modifier.padding(gap), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val bg = if (percent) colors.secondaryContainer else colors.primaryContainer
+    val ink = if (percent) colors.onSecondaryContainer else colors.onPrimaryContainer
+    Surface(
+        onClick = open,
+        modifier = modifier,
+        shape = curves,
+        color = bg,
+        contentColor = ink,
+        shadowElevation = 1.dp,
+    ) {
+        Column(Modifier.padding(gap), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(color = ink, contentColor = bg, shape = RoundedCornerShape(8.dp)) {
                     Text(
@@ -67,33 +74,71 @@ fun Offers(model: OffersViewModel, picking: Boolean, choose: (String) -> Unit) {
     LaunchedEffect(Unit) { model.selectedCode = null }
     val list = rememberLazyListState()
     LaunchedEffect(catalog.type) { list.scrollToItem(0) }
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.weight(1f)) { Title("Bus ticket offers") }
-            IconButton({ model.load() }, enabled = !catalog.loading) {
-                Icon(Icons.Outlined.Refresh, "Refresh offers")
+
+    Column(Modifier.fillMaxSize().background(colors.background)) {
+        // Dark-to-crimson RedBus-inspired Offers hero strip
+        Surface(color = Color.Transparent, contentColor = Color.White) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xFF1F2128), Color(0xFF3E1924), Color(0xFF701D29))
+                        )
+                    )
+                    .padding(horizontal = gap, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "Bus ticket offers",
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                    Text(
+                        "Instant savings with verified promo codes",
+                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.8f),
+                    )
+                }
+                IconButton({ model.load() }, enabled = !catalog.loading) {
+                    Icon(Icons.Outlined.Refresh, "Refresh offers", tint = Color.White)
+                }
             }
         }
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            listOf(null to "All", "FLAT" to "Flat savings", "PERCENTAGE" to "Percentage").forEach {
-                (type, label) ->
-                FilterChip(catalog.type == type, { model.load(type) }, { Text(label) })
+        Surface(color = colors.surface, shadowElevation = 1.dp) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = gap, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(null to "All", "FLAT" to "Flat savings", "PERCENTAGE" to "Percentage").forEach {
+                    (type, label) ->
+                    val active = catalog.type == type
+                    FilterChip(
+                        selected = active,
+                        onClick = { model.load(type) },
+                        label = { Text(label) },
+                        shape = CircleShape,
+                        colors =
+                            FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = colors.primaryContainer,
+                                selectedLabelColor = colors.primary,
+                            ),
+                    )
+                }
             }
         }
-        if (catalog.loading && catalog.items.isNotEmpty())
+        if (catalog.loading && catalog.items.isNotEmpty()) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
         LazyColumn(
             state = list,
-            contentPadding = PaddingValues(12.dp),
+            contentPadding = PaddingValues(gap),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (catalog.items.isEmpty() && (catalog.loading || catalog.error == null))
+            if (catalog.items.isEmpty() && (catalog.loading || catalog.error == null)) {
                 item(key = "offers_empty") {
                     when {
                         catalog.loading -> Loading()
@@ -104,6 +149,7 @@ fun Offers(model: OffersViewModel, picking: Boolean, choose: (String) -> Unit) {
                             }
                     }
                 }
+            }
             items(catalog.items, key = { it.code }, contentType = { "offer" }) { o ->
                 Deal(o, Modifier.fillMaxWidth().animateItem()) { code = o.code }
             }
@@ -115,14 +161,19 @@ fun Offers(model: OffersViewModel, picking: Boolean, choose: (String) -> Unit) {
                     }
                 }
             }
-            if (catalog.next != null && catalog.error == null)
-                item(key = "offers_more") { Action("More offers", !catalog.loading) { model.load(more = true) } }
+            if (catalog.next != null && catalog.error == null) {
+                item(key = "offers_more") {
+                    Action("More offers", !catalog.loading) { model.load(more = true) }
+                }
+            }
         }
     }
+
     code?.let { selected ->
         ModalBottomSheet(
             onDismissRequest = { code = null },
-            sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
+            containerColor = colors.surface,
+            sheetState = rememberExpandedSheetState(),
         ) {
             var offer by remember(selected) { mutableStateOf<Offer?>(null) }
             var failure by remember(selected) { mutableStateOf<String?>(null) }
@@ -142,10 +193,12 @@ fun Offers(model: OffersViewModel, picking: Boolean, choose: (String) -> Unit) {
                 }
             }
             Column(
-                Modifier.verticalScroll(rememberScrollState()).padding(gap),
+                Modifier.verticalScroll(rememberScrollState())
+                    .padding(horizontal = gap)
+                    .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Title("Terms & conditions")
+                SheetHeading("Terms & conditions") { code = null }
                 val item = offer
                 when {
                     failure != null -> {
@@ -155,10 +208,10 @@ fun Offers(model: OffersViewModel, picking: Boolean, choose: (String) -> Unit) {
                     item == null -> Loading(1)
                     else -> {
                         Title(item.title)
-                        Text(item.subtitle + "  •  " + item.formattedExpiry)
-                        item.termsAndConditions.forEach { Text("•  " + it) }
+                        Note(item.subtitle + "  •  " + item.formattedExpiry)
+                        item.termsAndConditions.forEach { Text("•  " + it, fontSize = 14.sp) }
                         OutlinedButton(
-                            {
+                            onClick = {
                                 context
                                     .getSystemService(android.content.ClipboardManager::class.java)
                                     .setPrimaryClip(
@@ -169,7 +222,8 @@ fun Offers(model: OffersViewModel, picking: Boolean, choose: (String) -> Unit) {
                                     )
                                 copied = true
                             },
-                            Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shape = CircleShape,
                         ) {
                             Text(if (copied) "Copied $selected" else "Copy code $selected")
                         }
@@ -188,25 +242,41 @@ fun Offers(model: OffersViewModel, picking: Boolean, choose: (String) -> Unit) {
 fun Coupon(s: State, vm: TravelViewModel) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { Title("Offers") }
-        TextButton({ vm.go(Page.PickOffer) }, enabled = !s.busy) { Text("Browse offers") }
+        TextButton({ vm.go(Page.PickOffer) }, enabled = !s.busy) {
+            Text("Browse offers", fontWeight = FontWeight.Bold)
+        }
     }
     if (s.discount == null) {
         Field("Coupon code (optional)", s.coupon) {
             if (!s.busy) vm.options(coupon = it.trim().uppercase().take(50))
         }
     } else {
-        Text(
-            "${s.coupon} applied • You save ${s.discount.discountAmount.rupees()}",
-            fontWeight = FontWeight.Bold,
-        )
-        Title("Payable   ${s.discount.finalPayableAmount.rupees()}")
-    }
-    if (s.coupon.isNotEmpty())
-        Row {
-            if (s.discount == null)
-                Button({ vm.applyOffer() }, enabled = !s.busy) { Text("Apply code") }
-            TextButton({ vm.options(coupon = "") }, enabled = !s.busy) { Text("Remove code") }
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = extras.successSoft,
+        ) {
+            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                Text(
+                    "${s.coupon} applied • You save ${s.discount.discountAmount.rupees()}",
+                    fontWeight = FontWeight.Bold,
+                    color = extras.success,
+                )
+                Title("Payable   ${s.discount.finalPayableAmount.rupees()}")
+            }
         }
+    }
+    if (s.coupon.isNotEmpty()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (s.discount == null) {
+                Button({ vm.applyOffer() }, enabled = !s.busy, shape = CircleShape) {
+                    Text("Apply code")
+                }
+            }
+            TextButton({ vm.options(coupon = "") }, enabled = !s.busy) {
+                Text("Remove code")
+            }
+        }
+    }
 }
 
 @Composable

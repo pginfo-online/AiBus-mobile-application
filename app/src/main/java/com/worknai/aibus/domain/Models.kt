@@ -26,12 +26,21 @@ data class Bus(
     val Duration: String = "",
     val AvailableSeats: Int,
     val TotalFare: Double,
+    val BaseFare: Double = 0.0,
+    val ServiceTax: Double = 0.0,
+    val TotalSeats: Int = 0,
     val IsGPS: Boolean = false,
     val IsPremium: Boolean = false,
     val NonRefundable: Boolean = false,
     val MTicket: Boolean = false,
+    val HasDiscount: Boolean = false,
+    val DiscountPct: Double? = null,
+    val DiscountAmt: Double? = null,
+    val Amenities: List<String> = emptyList(),
+    val UniqFares: List<Double> = emptyList(),
     val BoardingPoints: List<Pickup> = emptyList(),
     val DroppingPoints: List<Drop> = emptyList(),
+    val CancellationPolicy: JsonElement? = null,
     val IsAC: Boolean = false,
     val IsSleeper: Boolean = false,
     val IsBookingOpen: Boolean = true,
@@ -67,13 +76,36 @@ data class Seat(
 
     val available
         get() = seat_status in 1..3 && total_fare > 0
+
+    val isSleeper
+        get() = seat_type == 2 || length > 1
+
+    val isBookedMale
+        get() = seat_status == -2
+
+    val isBookedFemale
+        get() = seat_status == -3
 }
 
 @Serializable
-data class Pickup(val PickupCode: String, val PickupName: String, val PickupTime: String)
+data class Pickup(
+    val PickupCode: String,
+    val PickupName: String,
+    val PickupTime: String,
+    val Address: String = "",
+    val Landmark: String? = null,
+    val Contact: String? = null,
+)
 
 @Serializable
-data class Drop(val DropoffCode: String, val DropoffName: String, val DropoffTime: String)
+data class Drop(
+    val DropoffCode: String,
+    val DropoffName: String,
+    val DropoffTime: String,
+    val Address: String = "",
+    val Landmark: String? = null,
+    val Contact: String? = null,
+)
 
 @Serializable
 data class Chart(
@@ -81,6 +113,10 @@ data class Chart(
     val BoardingPoints: List<Pickup>,
     val DroppingPoints: List<Drop>,
     val MaxAllowedSeats: Int = 6,
+    val TotalSeats: Int = 0,
+    val UniqFares: List<Double> = emptyList(),
+    val NonRefundable: Boolean = false,
+    val SuretyScore: Double? = null,
     val CancellationPolicy: JsonElement? = null,
 )
 
@@ -209,6 +245,7 @@ data class Trip(
     val toCityId: Int? = null,
     val cancelledAt: String? = null,
     val discountAmount: JsonPrimitive? = null,
+    val walletAmount: JsonPrimitive? = null,
     val passengers: List<ManifestRider> = emptyList(),
     val busType: String = "",
     val refunds: List<Refund> = emptyList(),
@@ -220,6 +257,24 @@ data class Trip(
 }
 
 @Serializable data class History(val items: List<Trip>, val nextCursor: String? = null)
+
+@Serializable
+data class WalletTransaction(
+    val id: String,
+    val type: String,
+    val amount: Double,
+    val balanceAfter: Double,
+    val referenceType: String? = null,
+    val referenceId: String? = null,
+    val description: String = "",
+    val createdAt: String = "",
+)
+
+@Serializable
+data class WalletInfo(
+    val walletBalance: Double = 0.0,
+    val transactions: List<WalletTransaction> = emptyList(),
+)
 
 @Serializable
 data class Payment(

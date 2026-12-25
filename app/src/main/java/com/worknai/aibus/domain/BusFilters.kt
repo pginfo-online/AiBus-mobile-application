@@ -30,13 +30,18 @@ val busFeatures =
         "Refundable",
     )
 
-fun List<Bus>.matching(filters: List<String>, sort: String): List<Bus> {
+fun List<Bus>.matching(filters: List<String>, sort: String): List<Bus> =
+    matching(filters, sort, "")
+
+fun List<Bus>.matching(filters: List<String>, sort: String, query: String): List<Bus> {
     val chosen = filters.toSet()
+    val needle = query.trim().lowercase()
     fun options(prefix: String) = chosen.filter { it.startsWith(prefix) }
         .mapTo(mutableSetOf()) { it.removePrefix(prefix) }
     val operators = options("Operator:")
     val boards = options("Board:")
     val drops = options("Drop:")
+    val amenities = options("Amenity:")
     val departures = options("Depart:")
     val arrivals = options("Arrive:")
     val anyClimate = "AC" !in chosen && "Non-AC" !in chosen
@@ -44,7 +49,15 @@ fun List<Bus>.matching(filters: List<String>, sort: String): List<Bus> {
     return filter { b ->
             val climate = if (b.IsAC) "AC" else "Non-AC"
             val seating = if (b.IsSleeper) "Sleeper" else "Seater"
-            (anyClimate || climate in chosen) &&
+            val matchesQuery =
+                needle.isEmpty() ||
+                    b.CompanyName.lowercase().contains(needle) ||
+                    b.BusTypeName.lowercase().contains(needle) ||
+                    b.BoardingPoints.any { it.PickupName.lowercase().contains(needle) } ||
+                    b.DroppingPoints.any { it.DropoffName.lowercase().contains(needle) } ||
+                    b.Amenities.any { it.lowercase().contains(needle) }
+            matchesQuery &&
+                (anyClimate || climate in chosen) &&
                 (anySeating || seating in chosen) &&
                 ("Available" !in chosen || b.IsBookingOpen && b.AvailableSeats > 0) &&
                 ("GPS" !in chosen || b.IsGPS) &&
@@ -54,6 +67,7 @@ fun List<Bus>.matching(filters: List<String>, sort: String): List<Bus> {
                 (operators.isEmpty() || b.CompanyName in operators) &&
                 (boards.isEmpty() || b.BoardingPoints.any { it.PickupName in boards }) &&
                 (drops.isEmpty() || b.DroppingPoints.any { it.DropoffName in drops }) &&
+                (amenities.isEmpty() || amenities.all { req -> b.Amenities.any { it.equals(req, ignoreCase = true) } }) &&
                 (departures.isEmpty() || timeBands[(b.DepartureTime.minutes() / 360).coerceIn(0, 3)] in departures) &&
                 (arrivals.isEmpty() || timeBands[(b.ArrivalTime.minutes() / 360).coerceIn(0, 3)] in arrivals)
         }
