@@ -1,7 +1,9 @@
-## 1  change the versioncode in the build.gradele.kts file
+## 1  change the versioncode in the
+
+ build.gradele.kts file
 
 
- versionCode = 6
+ versionCode = 9
 
 
  ## 2 run this command 
