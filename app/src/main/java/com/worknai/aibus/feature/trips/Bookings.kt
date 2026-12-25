@@ -53,8 +53,13 @@ fun Trips(s: State, vm: TravelViewModel, searching: Boolean) {
     LaunchedEffect(searching, s.filter) {
         if (searching || listState.firstVisibleItemIndex > 0) listState.scrollToItem(0)
     }
-    PullToRefreshBox(isRefreshing = s.busy && s.trips.isNotEmpty(), onRefresh = { vm.history() }) {
+    PullToRefreshBox(
+        modifier = Modifier.fillMaxSize(),
+        isRefreshing = s.refreshingTrips,
+        onRefresh = vm::refreshTrips,
+    ) {
         LazyColumn(
+            modifier = Modifier.fillMaxSize().testTag("trip-list"),
             state = listState,
             contentPadding = PaddingValues(vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -139,7 +144,7 @@ fun Trips(s: State, vm: TravelViewModel, searching: Boolean) {
                 }
             if (s.trips.isEmpty())
                 item(key = "empty_trips") {
-                    if (s.busy) Loading()
+                    if (s.busy && !s.refreshingTrips) Loading()
                     else
                         Panel(Modifier.padding(horizontal = gap)) {
                             Title(
@@ -168,7 +173,7 @@ fun Trips(s: State, vm: TravelViewModel, searching: Boolean) {
                         t,
                         vm,
                         TripFilter.Upcoming.accepts(t, day),
-                        !s.busy && !s.historyCached && s.message == null,
+                        !s.busy && !s.historyCached,
                         Modifier.animateItem(),
                     )
                 }

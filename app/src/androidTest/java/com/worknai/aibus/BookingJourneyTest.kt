@@ -93,6 +93,8 @@ class BookingJourneyTest {
         find(hasText("Past bookings"))
         tap("Cancelled")
         find(hasTestTag("live-booking"))
+        find(hasTestTag("trip-list")).performTouchInput { swipeDown() }
+        ui.waitForIdle()
         find(hasTestTag("live-booking") and hasText("Cancelled")).performClick()
         find(hasText("Booking cancelled"))
         find(hasText("COMPLETED", substring = true))
@@ -109,6 +111,9 @@ class BookingJourneyTest {
         signIn()
         tap("Bookings")
         tap("Past")
+        find(hasText("No past bookings"))
+        find(hasTestTag("trip-list")).performTouchInput { swipeDown() }
+        ui.waitForIdle()
         find(hasText("No past bookings"))
         tap("Find a bus")
         find(hasText("Search buses"))
@@ -149,7 +154,7 @@ class BookingJourneyTest {
     fun walletCycle() {
         val args = InstrumentationRegistry.getArguments()
         val mode = args.getString("uat")
-        val gateway = mode in listOf("cashfree", "guest", "split")
+        val gateway = mode in listOf("cashfree", "guest", "split", "contactOnly")
         Assume.assumeTrue((gateway || mode == "wallet") && BuildConfig.DEBUG)
         if (mode == "guest" || mode == "split") {
             tap("My Account")
@@ -195,8 +200,22 @@ class BookingJourneyTest {
         find(hasText("Booking details"))
         capture("details")
         find(hasContentDescription("Close Booking details")).performClick()
-        fill("Mobile number", "9999999101")
-        fill("Email address", "test@example.com")
+        if (mode == "contactOnly") {
+            find(hasSetTextAction() and hasText("9999999101"))
+            find(hasSetTextAction() and hasText("test@example.com"))
+            find(isToggleable() and hasText("Remember phone and email on this device"))
+                .assertIsOn().performScrollTo().performClick().assertIsOff()
+            return
+        }
+        find(hasSetTextAction() and hasText("Mobile number")).performTextReplacement("9999999101")
+        find(hasSetTextAction() and hasText("Email address")).performTextReplacement("test@example.com")
+        if (args.getString("remember") == "yes") {
+            val save = find(isToggleable() and hasText("Remember phone and email on this device"))
+            save.performScrollTo()
+            if (ui.onAllNodes(isToggleable() and isOn() and hasText("Remember phone and email on this device"))
+                    .fetchSemanticsNodes().isEmpty()) save.performClick()
+            save.assertIsOn()
+        }
         find(hasText("Add new passenger")).performScrollTo().performClick()
         find(hasText("Full name"))
         capture("rider")
@@ -343,12 +362,14 @@ class BookingJourneyTest {
         ui.onAllNodesWithText("Sleeper").onLast().performClick()
         tap("Show 1 bus")
         find(hasText("GDS Demo Testpampa") and hasText("₹210")).performClick()
-        if (ui.onAllNodesWithText("Policy").fetchSemanticsNodes().isNotEmpty()) {
-            tap("Policy")
-            find(hasText("Cancellation policy"))
-            capture("policy")
-            find(hasContentDescription("Close Cancellation policy")).performClick()
-        }
+        find(hasTestTag("journey-summary")).performTouchInput { swipeUp() }
+        find(hasText("Cancellation policy"))
+        capture("policy")
+        find(hasText("Bus route") and hasClickAction()).performClick()
+        find(hasText("Boarding points") and hasClickAction()).performClick()
+        find(hasText("Vellore"))
+        capture("stops")
+        find(hasContentDescription("Close Journey details")).performClick()
         tap("Seat guide")
         tap("Got it")
         find(hasContentDescription("Seat ", substring = true) and isEnabled()).performClick()

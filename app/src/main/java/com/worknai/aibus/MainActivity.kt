@@ -2,6 +2,9 @@ package com.worknai.aibus
 
 import android.app.Application
 import android.os.Bundle
+import android.net.Uri
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
 import androidx.activity.enableEdgeToEdge
@@ -51,6 +54,19 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
     private val offers: OffersViewModel by viewModels()
     private val model: TravelViewModel by viewModels()
 
+    private var browserOrder: String? = null
+    private val checkoutTab = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        // Closing a browser is neither a success nor a cancellation. Verify the original order.
+        val order = browserOrder
+        browserOrder = null
+        if (order != null) model.paymentResult(order, interrupted = false)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        browserOrder?.let { outState.putString("browserOrder", it) }
+        super.onSaveInstanceState(outState)
+    }
+
     private fun cashfreeService(): CFPaymentGatewayService =
         runCatching { CFPaymentGatewayService.getInstance() }
             .getOrElse {
@@ -60,13 +76,25 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        cashfreeService().setCheckoutCallback(this)
+        browserOrder = savedInstanceState?.getString("browserOrder")
+        if (BuildConfig.NATIVE_CHECKOUT) try {
+            cashfreeService().setCheckoutCallback(this)
+        } catch (e: Exception) {
+            android.util.Log.w("AiBusCheckout", "Gateway initialization failed: ${e.javaClass.simpleName}")
+        }
         enableEdgeToEdge()
         setContent {
             val mode by model.theme.collectAsStateWithLifecycle()
             AiTheme(mode) {
                 Root(model, offers, mode) { payload ->
                     try {
+                        if (!BuildConfig.NATIVE_CHECKOUT) {
+                            val url = payload.checkoutUrl(BuildConfig.API, BuildConfig.CASHFREE_ENV)
+                            val tab = CustomTabsIntent.Builder().setShowTitle(true).build()
+                            browserOrder = payload.gatewayOrderId
+                            checkoutTab.launch(tab.intent.setData(Uri.parse(url)))
+                            return@Root
+                        }
                         val data = payload.validatedSession(BuildConfig.CASHFREE_ENV)
                         val cfEnvironment =
                             if (data.environment == "sandbox") CFSession.Environment.SANDBOX
@@ -84,7 +112,14 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
                             doPayment(this@MainActivity, checkout)
                         }
                     } catch (e: Exception) {
-                        model.paymentLaunchFailed(payload.gatewayOrderId, e.message)
+                        browserOrder = null
+                        android.util.Log.w("AiBusCheckout", "Launch failed: ${e.javaClass.simpleName}")
+                        model.paymentLaunchFailed(payload.gatewayOrderId,
+                            if (payload.sdkPayload.environment != BuildConfig.CASHFREE_ENV)
+                                "This payment belongs to a different environment. Check your build and server."
+                            else if (e is android.content.ActivityNotFoundException)
+                                "No browser available. Enable a browser and resume the original payment."
+                            else null)
                     }
                 }
             }
@@ -255,9 +290,13 @@ private fun Root(
                                         ) && s.validRoute
                                 )
                                     Note(
-                                        if (page == Page.Results)
-                                            "${s.buses.size} ${if(s.buses.size==1) "bus" else "buses"}"
-                                        else s.route.title
+                                        when {
+                                            page != Page.Results -> s.route.title
+                                            s.busy && s.buses.isEmpty() -> "Checking availability…"
+                                            s.message != null && s.buses.isEmpty() -> "Search unavailable"
+                                            s.buses.size == 1 -> "1 bus"
+                                            else -> "${s.buses.size} buses"
+                                        }
                                     )
                             }
                             if (page == Page.Ticket) {
@@ -307,7 +346,7 @@ private fun Root(
                                             else "Search ticket",
                                         )
                                     }
-                                IconButton({ vm.history() }, enabled = !s.busy) {
+                                IconButton(vm::refreshTrips, enabled = !s.busy) {
                                     Icon(Icons.Outlined.Refresh, "Refresh trips")
                                 }
                             }
@@ -359,7 +398,8 @@ private fun Root(
                         }
                     }
                     AnimatedVisibility(
-                        s.busy,
+                        s.busy && !s.refreshingTrips &&
+                            page !in listOf(Page.Origin, Page.Destination, Page.Seats, Page.Results),
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut(),
                     ) {
@@ -373,7 +413,7 @@ private fun Root(
                         TextButton(vm::reconcile) { Text("Check pending transaction") }
                     }
                     AnimatedVisibility(
-                        s.message != null,
+                        s.message != null && page != Page.Trips,
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut(),
                     ) {
@@ -439,7 +479,7 @@ private fun Root(
                     fadeIn(tween(200))
                 } else {
                     fadeIn(tween(240)) +
-                        slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { direction * it / 7 }
+                        slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { direction * it / 3 }
                 }
             },
             exitTransition = {
@@ -450,18 +490,18 @@ private fun Root(
                     fadeOut(tween(150))
                 } else {
                     fadeOut(tween(180)) +
-                        slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -direction * it / 14 }
+                        slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -direction * it / 10 }
                 }
             },
             popEnterTransition = {
                 if (initialState.destination.route in tabNames && targetState.destination.route in tabNames) fadeIn(tween(200))
                 else fadeIn(tween(220)) +
-                    slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -direction * it / 14 }
+                    slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -direction * it / 10 }
             },
             popExitTransition = {
                 if (initialState.destination.route in tabNames && targetState.destination.route in tabNames) fadeOut(tween(150))
                 else fadeOut(tween(200)) +
-                    slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { direction * it / 7 }
+                    slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { direction * it / 3 }
             },
         ) {
             Page.entries.forEach { p ->

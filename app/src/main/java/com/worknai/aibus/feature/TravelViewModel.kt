@@ -71,6 +71,8 @@ data class State(
     val pickup: Pickup? = null,
     val drop: Drop? = null,
     val riders: Map<String, Rider> = emptyMap(),
+    val rememberContact: Boolean = false,
+    val refreshingTrips: Boolean = false,
     val phone: String = "",
     val email: String = "",
     val wallet: Boolean = false,
@@ -217,11 +219,12 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
     private fun runTask(
         write: Boolean = false,
         trackOutcome: Boolean = write,
+        refreshing: Boolean = false,
         block: suspend () -> Unit,
     ) {
         if (s.writing) return
         work?.cancel()
-        change { copy(busy = true, writing = write, message = null) }
+        change { copy(busy = true, writing = write, message = null, refreshingTrips = refreshing) }
         work =
             viewModelScope.launch(Dispatchers.IO) {
                 try {
@@ -241,7 +244,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                         )
                     }
                 } finally {
-                    if (isActive) change { copy(busy = false, writing = false) }
+                    if (isActive) change { copy(busy = false, writing = false, refreshingTrips = false) }
                 }
             }
     }
@@ -298,7 +301,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                         riders = emptyMap(),
                         discount = null,
                     )
-                else copy(busy = false, message = null, quote = null)
+                else copy(busy = false, refreshingTrips = false, message = null, quote = null)
             }
         }
     }
@@ -327,12 +330,22 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
             Page.Account -> if (s.signed) profile()
             Page.Trips -> history()
             Page.Directory,
-            Page.Passengers ->
-                if (s.signed)
-                    runTask {
-                        val riders = repo.passengers()
-                        change { copy(savedRiders = riders, directoryLoaded = true) }
+            Page.Passengers -> runTask {
+                if (p == Page.Passengers && s.phone.isEmpty() && s.email.isEmpty()) {
+                    val savedContact = repo.savedContact()
+                    currentCoroutineContext().ensureActive()
+                    if (savedContact != null) change {
+                        if (phone.isEmpty() && email.isEmpty())
+                            copy(phone = savedContact.phone, email = savedContact.email, rememberContact = true)
+                        else this
                     }
+                }
+                if (s.signed) {
+                    val riders = repo.passengers()
+                    currentCoroutineContext().ensureActive()
+                    change { copy(savedRiders = riders, directoryLoaded = true) }
+                }
+            }
             else -> Unit
         }
     }
@@ -388,11 +401,11 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
         viewModelScope.launch { repo.theme(value) }
     }
 
-    fun cities(q: String) = runTask {
+    fun cities(q: String, force: Boolean = false) = runTask {
         currentCoroutineContext().ensureActive()
         change { copy(cities = emptyList()) }
         if (q.isNotBlank()) delay(280)
-        val list = repo.cities(q.trim())
+        val list = repo.cities(q.trim(), force)
         currentCoroutineContext().ensureActive()
         change { copy(cities = list) }
     }
@@ -447,7 +460,8 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
         if (navigate) open(Page.Seats)
         runTask {
             val chart = repo.chart(r, b)
-            change { copy(chart = chart) }
+            currentCoroutineContext().ensureActive()
+            change { if (bus == b) copy(chart = chart) else this }
         }
     }
 
@@ -479,6 +493,12 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
     fun drop(d: Drop) = change { copy(drop = d) }
 
     fun rider(seat: Seat, r: Rider) = change { copy(riders = riders + (seat.seat_no to r)) }
+
+    fun rememberContact(enabled: Boolean) {
+        val account = s.signed
+        change { copy(rememberContact = enabled) }
+        if (!enabled) viewModelScope.launch(Dispatchers.IO) { repo.saveContact(null, account) }
+    }
 
     fun contact(email: String = s.email, phone: String = s.phone) = change {
         copy(email = email.trim(), phone = phone)
@@ -551,6 +571,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
             val h = repo.hold(r, key)
             holdAttempt = null
             held = r
+            if (s.rememberContact) repo.saveContact(r.contact, s.signed)
             change {
                 copy(hold = h, discount = discount?.takeIf { it.originalFare == h.totalFare })
             }
@@ -724,6 +745,8 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
         }
     }
 
+    private val handlingCallback = java.util.concurrent.atomic.AtomicBoolean()
+
     fun paymentResult(
         orderId: String?,
         interrupted: Boolean,
@@ -736,56 +759,66 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
             val pending =
                 repo.pending()?.takeIf { cleanOrder == null || it.orderId == cleanOrder }
                     ?: return@launch
-            val id = pending.bookingId
-            var waited = 0
-            while (s.writing && waited < 20) {
-                delay(100)
-                waited++
-            }
-            if (s.writing) return@launch
-            change { copy(busy = true, writing = true, message = null) }
+            if (!handlingCallback.compareAndSet(false, true)) return@launch
             try {
-                // SDK callbacks are hints. Only the server can decide whether money moved.
-                try {
-                    repo.verify(id)
-                } catch (_: Exception) {
-                    ensureActive()
-                }
-                val latest = repo.trip(id)
-                if (s.trip == null || s.trip?.id == id) changeTrip(latest)
-                if ((s.trip == null || s.trip?.id == id) &&
-                    latest.status == "PAYMENT_PENDING" &&
-                    interrupted
-                ) {
-                    val userDropped =
-                        errorCode.equals("payment_aborted", ignoreCase = true) ||
-                            errorCode.equals("action_cancelled", ignoreCase = true) ||
-                            errorMessage?.contains("abort", ignoreCase = true) == true ||
-                            errorMessage?.contains("cancel", ignoreCase = true) == true
-                    val untrustedInstallSource =
-                        errorMessage?.contains("trusted source", ignoreCase = true) == true ||
-                            errorMessage?.contains("whitelisted app store", ignoreCase = true) == true ||
-                            errorMessage?.contains("play store", ignoreCase = true) == true
-                    val hint =
-                        when {
-                            userDropped -> "Checkout closed before completion. Tap Resume original payment or check status."
-                            untrustedInstallSource ->
-                                "Cashfree production blocked this USB/ADB build (not installed from Google Play Store). Install via Play Store or test with a sandbox backend."
-                            !errorMessage.isNullOrBlank() && errorMessage.length <= 160 ->
-                                "$errorMessage Tap Resume original payment or check status."
-                            else -> "Checkout interrupted. Tap Resume original payment or check status."
-                        }
-                    change { copy(message = hint) }
-                }
-            } catch (c: CancellationException) {
-                throw c
-            } catch (e: Exception) {
-                change {
-                    copy(message = errorText(e, true), uncertain = true, signed = repo.signedIn)
-                }
+                reconcileCallback(pending.bookingId, interrupted, errorMessage, errorCode)
             } finally {
-                change { copy(busy = false, writing = false) }
+                handlingCallback.set(false)
             }
+        }
+    }
+
+    private suspend fun reconcileCallback(
+        id: String, interrupted: Boolean, errorMessage: String?, errorCode: String?,
+    ) {
+        var waited = 0
+        while (s.writing && waited < 20) {
+            delay(100)
+            waited++
+        }
+        if (s.writing || repo.pending()?.bookingId != id) return
+        change { copy(busy = true, writing = true, message = null) }
+        try {
+            // SDK callbacks are hints. Only the server can decide whether money moved.
+            try {
+                repo.verify(id)
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+            }
+            val latest = repo.trip(id)
+            if (s.trip == null || s.trip?.id == id) changeTrip(latest)
+            if ((s.trip == null || s.trip?.id == id) &&
+                latest.status == "PAYMENT_PENDING" &&
+                interrupted
+            ) {
+                val userDropped =
+                    errorCode.equals("payment_aborted", ignoreCase = true) ||
+                        errorCode.equals("action_cancelled", ignoreCase = true) ||
+                        errorMessage?.contains("abort", ignoreCase = true) == true ||
+                        errorMessage?.contains("cancel", ignoreCase = true) == true
+                val untrustedInstallSource =
+                    errorMessage?.contains("trusted source", ignoreCase = true) == true ||
+                        errorMessage?.contains("whitelisted app store", ignoreCase = true) == true ||
+                        errorMessage?.contains("play store", ignoreCase = true) == true
+                val hint =
+                    when {
+                        userDropped -> "Checkout closed before completion. Tap Resume original payment or check status."
+                        untrustedInstallSource ->
+                            "Cashfree production blocked this USB/ADB build (not installed from Google Play Store). Install via Play Store or test with a sandbox backend."
+                        errorCode.equals("payment_failed", ignoreCase = true) ->
+                            "Payment attempt failed. Check status before retrying the original order."
+                        else -> "Checkout interrupted. Tap Resume original payment or check status."
+                    }
+                change { copy(message = hint) }
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            change {
+                copy(message = errorText(e, true), uncertain = true, signed = repo.signedIn)
+            }
+        } finally {
+            change { copy(busy = false, writing = false, refreshingTrips = false) }
         }
     }
 
@@ -905,6 +938,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
         change {
             copy(
                 signed = true,
+                phone = "", email = "", rememberContact = false,
                 otpPhone = null,
                 otpRetryAt = 0L,
                 testCode = null,
@@ -926,7 +960,12 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
         }
     }
 
-    fun history(more: Boolean = false, filter: TripFilter = s.filter) = runTask {
+    fun refreshTrips() {
+        if (!s.busy) history(refreshing = true)
+    }
+
+    fun history(more: Boolean = false, filter: TripFilter = s.filter, refreshing: Boolean = false) =
+        runTask(refreshing = refreshing) {
         if (!more && (filter != s.filter || s.trips.isEmpty())) {
             val cached = repo.cachedTrips().filter { filter.accepts(it) }
             currentCoroutineContext().ensureActive()

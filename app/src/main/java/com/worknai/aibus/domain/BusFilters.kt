@@ -6,8 +6,10 @@ private fun String.minutes(): Int {
         (time.substringAfter(':').toIntOrNull() ?: 0)
 }
 
+private val durationPattern = Regex("""(\d+)h\s*(\d+)m""")
+
 private fun Bus.durationMinutes(): Int {
-    val parsed = Regex("""(\d+)h\s*(\d+)m""").find(Duration)
+    val parsed = durationPattern.find(Duration)
     return if (parsed != null) parsed.groupValues[1].toInt() * 60 + parsed.groupValues[2].toInt()
     else (ArrivalTime.minutes() - DepartureTime.minutes() + 1440) % 1440
 }
@@ -29,31 +31,31 @@ val busFeatures =
     )
 
 fun List<Bus>.matching(filters: List<String>, sort: String): List<Bus> {
-    fun inGroup(prefix: String, values: List<String>): Boolean {
-        val requested = filters.filter { it.startsWith(prefix) }
-        return requested.isEmpty() || values.any { prefix + it in requested }
-    }
+    val chosen = filters.toSet()
+    fun options(prefix: String) = chosen.filter { it.startsWith(prefix) }
+        .mapTo(mutableSetOf()) { it.removePrefix(prefix) }
+    val operators = options("Operator:")
+    val boards = options("Board:")
+    val drops = options("Drop:")
+    val departures = options("Depart:")
+    val arrivals = options("Arrive:")
+    val anyClimate = "AC" !in chosen && "Non-AC" !in chosen
+    val anySeating = "Sleeper" !in chosen && "Seater" !in chosen
     return filter { b ->
             val climate = if (b.IsAC) "AC" else "Non-AC"
             val seating = if (b.IsSleeper) "Sleeper" else "Seater"
-            (busFeatures.take(2).none { it in filters } || climate in filters) &&
-                (busFeatures.slice(2..3).none { it in filters } || seating in filters) &&
-                ("Available" !in filters || b.IsBookingOpen && b.AvailableSeats > 0) &&
-                ("GPS" !in filters || b.IsGPS) &&
-                ("Premium" !in filters || b.IsPremium) &&
-                ("M-ticket" !in filters || b.MTicket) &&
-                ("Refundable" !in filters || !b.NonRefundable) &&
-                inGroup("Operator:", listOf(b.CompanyName)) &&
-                inGroup("Board:", b.BoardingPoints.map { it.PickupName }) &&
-                inGroup("Drop:", b.DroppingPoints.map { it.DropoffName }) &&
-                inGroup(
-                    "Depart:",
-                    listOf(timeBands[(b.DepartureTime.minutes() / 360).coerceIn(0, 3)]),
-                ) &&
-                inGroup(
-                    "Arrive:",
-                    listOf(timeBands[(b.ArrivalTime.minutes() / 360).coerceIn(0, 3)]),
-                )
+            (anyClimate || climate in chosen) &&
+                (anySeating || seating in chosen) &&
+                ("Available" !in chosen || b.IsBookingOpen && b.AvailableSeats > 0) &&
+                ("GPS" !in chosen || b.IsGPS) &&
+                ("Premium" !in chosen || b.IsPremium) &&
+                ("M-ticket" !in chosen || b.MTicket) &&
+                ("Refundable" !in chosen || !b.NonRefundable) &&
+                (operators.isEmpty() || b.CompanyName in operators) &&
+                (boards.isEmpty() || b.BoardingPoints.any { it.PickupName in boards }) &&
+                (drops.isEmpty() || b.DroppingPoints.any { it.DropoffName in drops }) &&
+                (departures.isEmpty() || timeBands[(b.DepartureTime.minutes() / 360).coerceIn(0, 3)] in departures) &&
+                (arrivals.isEmpty() || timeBands[(b.ArrivalTime.minutes() / 360).coerceIn(0, 3)] in arrivals)
         }
         .let { rows ->
             when (sort) {

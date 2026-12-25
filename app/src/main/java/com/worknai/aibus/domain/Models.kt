@@ -35,7 +35,12 @@ data class Bus(
     val IsAC: Boolean = false,
     val IsSleeper: Boolean = false,
     val IsBookingOpen: Boolean = true,
-)
+    val Rating: JsonElement? = null,
+) {
+    val ratingLabel: String?
+        get() = (Rating as? JsonPrimitive)?.doubleOrNull?.takeIf { it > 0 && it <= 5 }
+            ?.let { "★  " + String.format(java.util.Locale.ROOT, "%.1f", it) }
+}
 
 @Serializable data class Results(val results: List<Bus>)
 
@@ -223,6 +228,15 @@ data class Payment(
     val gateway: String,
     val sdkPayload: CashfreeSession,
 ) {
+    // Never launch a URL supplied in an API response or expose the SDK token in a URI.
+    fun checkoutUrl(api: String, expectedEnvironment: String): String {
+        val order = validatedSession(expectedEnvironment).orderId
+        require(order.matches(Regex("[A-Za-z0-9_-]{3,45}")))
+        require(api.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]+)?/api/v1/")) ||
+            (expectedEnvironment == "sandbox" && api == "http://127.0.0.1:4187/api/v1/"))
+        return api + "payments/checkout/" + order
+    }
+
     fun validatedSession(sandbox: Boolean): CashfreeSession =
         validatedSession(if (sandbox) "sandbox" else "production")
 

@@ -7,6 +7,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.*
@@ -72,7 +76,7 @@ fun Seats(s: State, vm: TravelViewModel) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.weight(1f)) {
-                val limit = minOf(6, chart.MaxAllowedSeats ?: 6)
+                val limit = minOf(6, chart.MaxAllowedSeats)
                 Note("Select up to $limit " + if (limit == 1) "seat" else "seats")
             }
             if (chart.CancellationPolicy != null) {
@@ -81,7 +85,12 @@ fun Seats(s: State, vm: TravelViewModel) {
             TextButton({ legend = true }) { Text("Seat guide") }
         }
         var activeDeck by rememberSaveable(s.bus?.RouteBusId) { mutableStateOf(deckKeys.firstOrNull()) }
-        val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
+        val widest = decks.values.maxOfOrNull { deck ->
+            deck.maxOf { it.column + it.width.coerceAtLeast(1) }
+        } ?: 1
+        val window = androidx.compose.ui.platform.LocalWindowInfo.current
+        val screen = with(androidx.compose.ui.platform.LocalDensity.current) { window.containerSize.width.toDp() }
+        val compact = deckKeys.size > 2 || minOf(screen, 640.dp) < (84 + widest * 96).dp
         if (compact && deckKeys.size > 1) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 deckKeys.forEach { deck ->
@@ -117,7 +126,7 @@ fun Seats(s: State, vm: TravelViewModel) {
                     if (seats.isNotEmpty()) {
                         val cols = seats.maxOf { it.column + it.width.coerceAtLeast(1) }
                         val rows = seats.maxOf { it.row + it.length.coerceAtLeast(1) }
-                        val cell = ((availableWidth - 24.dp) / cols).coerceIn(50.dp, 72.dp)
+                        val cell = ((availableWidth - 24.dp) / cols).coerceIn(48.dp, 72.dp)
                         val rowHeight = if (seats.any { it.length > 1 }) 62.dp else 78.dp
                         val width = cell * cols
                         Surface(
@@ -268,10 +277,36 @@ fun Seats(s: State, vm: TravelViewModel) {
                 Modifier.fillMaxWidth().padding(gap),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Title(s.bus?.CompanyName.orEmpty())
-                Note(
-                    "${s.bus?.DepartureTime?.clockTime()} – ${s.bus?.ArrivalTime?.clockTime()}   •   ${s.bus?.BusTypeName.orEmpty()}"
-                )
+                val bus = s.bus
+                Column(
+                    Modifier.fillMaxWidth().testTag("journey-summary")
+                        .pointerInput(Unit) {
+                            var travel = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { travel = 0f },
+                                onDragEnd = { if (travel < -24.dp.toPx()) showPolicy = true },
+                            ) { change, delta ->
+                                change.consume()
+                                travel += delta
+                            }
+                        }.clickable(onClickLabel = "Show journey details") { showPolicy = true },
+                ) {
+                    Box(Modifier.align(Alignment.CenterHorizontally).size(38.dp, 4.dp)
+                        .background(colors.outlineVariant, CircleShape))
+                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(bus?.CompanyName.orEmpty(), fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Note("${bus?.DepartureTime?.clockTime()} – ${bus?.ArrivalTime?.clockTime()}  •  " +
+                                s.date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM")))
+                        }
+                        Surface(shape = CircleShape, color = colors.surfaceVariant) {
+                            Text(bus?.ratingLabel ?: "☆  Not rated", Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall)
+                        }
+                        Icon(Icons.Outlined.KeyboardArrowUp, null)
+                    }
+                }
                 if (s.selected.isNotEmpty()) {
                     HorizontalDivider()
                     FareSummary(s) { price = true }
@@ -310,58 +345,122 @@ fun Seats(s: State, vm: TravelViewModel) {
             },
             confirmButton = { TextButton({ legend = false }) { Text("Got it") } },
         )
-    if (showPolicy && chart.CancellationPolicy != null) {
-        val slabs = runCatching { chart.CancellationPolicy.jsonArray }.getOrNull().orEmpty()
+    if (showPolicy) {
+        val slabs = runCatching { chart.CancellationPolicy?.jsonArray }.getOrNull().orEmpty()
         ModalBottomSheet(
             onDismissRequest = { showPolicy = false },
             sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
         ) {
-            Column(
-                Modifier.verticalScroll(rememberScrollState()).padding(gap),
-                verticalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                SheetHeading("Cancellation policy") { showPolicy = false }
-                Row(Modifier.fillMaxWidth().background(colors.background, curves).padding(12.dp)) {
-                    Text("Cancellation time", Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                    Text("Operator fee", fontWeight = FontWeight.Bold)
+            val sections = listOf("Cancellation policy", "Bus route", "Boarding points", "Dropping points")
+            val list = rememberLazyListState()
+            val scope = rememberCoroutineScope()
+            var target by rememberSaveable { mutableIntStateOf(0) }
+            val active by remember {
+                derivedStateOf {
+                    if (!list.canScrollForward && target >= list.firstVisibleItemIndex) target
+                    else list.firstVisibleItemIndex.coerceAtMost(sections.lastIndex)
                 }
-                HorizontalDivider()
-                if (slabs.isEmpty()) {
-                    Text(
-                        "Operator cancellation slabs are verified live before confirming cancellation."
-                    )
-                } else {
-                    slabs.forEach { elem ->
-                        val obj = runCatching { elem.jsonObject }.getOrNull()
-                        val mins = obj?.get("Mins")?.jsonPrimitive?.contentOrNull?.toIntOrNull()
-                        val pct = obj?.get("Pct")?.jsonPrimitive?.contentOrNull
-                        val amt = obj?.get("Amt")?.jsonPrimitive?.contentOrNull
-                        val whenText =
-                            if (mins != null && mins > 0)
-                                listOfNotNull(
-                                        if (mins >= 60) "${mins / 60}h" else null,
-                                        if (mins % 60 > 0) "${mins % 60}m" else null,
-                                    )
-                                    .joinToString(" ") + "+ before departure"
-                            else "Before departure"
-                        val chargeText =
-                            when {
-                                pct != null -> "$pct% fee"
-                                amt != null -> "₹$amt fee"
-                                else -> "As per operator"
-                            }
-                        Row(Modifier.fillMaxWidth()) {
-                            Text(whenText, Modifier.weight(1f))
-                            Text(chargeText, fontWeight = FontWeight.Bold)
-                        }
-                        HorizontalDivider()
+            }
+            Column(Modifier.fillMaxWidth().fillMaxHeight(.9f)) {
+                Box(Modifier.padding(horizontal = gap)) {
+                    SheetHeading("Journey details") { showPolicy = false }
+                }
+                PrimaryScrollableTabRow(selectedTabIndex = active, edgePadding = 4.dp) {
+                    sections.forEachIndexed { index, label ->
+                        Tab(selected = index == active,
+                            onClick = { target = index; scope.launch { list.animateScrollToItem(index) } },
+                            text = { Text(label) })
                     }
                 }
-                Title("Bus journey")
-                Text(s.bus?.CompanyName.orEmpty())
-                Note(s.bus?.BusTypeName.orEmpty())
-                Action("Close") { showPolicy = false }
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
+                    contentPadding = PaddingValues(horizontal = gap, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Title(sections[0])
+                            Row(Modifier.fillMaxWidth().background(colors.background, curves).padding(12.dp)) {
+                                Text("Cancellation time", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                                Text("Operator fee", fontWeight = FontWeight.Bold)
+                            }
+                            if (slabs.isNotEmpty()) Note("Check the final fee in the cancellation quote before cancelling.")
+                            HorizontalDivider()
+                            if (slabs.isEmpty()) {
+                                Text(
+                                    "Operator cancellation slabs are verified live before confirming cancellation."
+                                )
+                            } else {
+                                slabs.forEach { elem ->
+                                    val obj = runCatching { elem.jsonObject }.getOrNull()
+                                    val mins = obj?.get("Mins")?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                                    val pct = obj?.get("Pct")?.jsonPrimitive?.contentOrNull
+                                    val amt = obj?.get("Amt")?.jsonPrimitive?.contentOrNull
+                                    val whenText =
+                                        if (mins != null && mins > 0)
+                                            listOfNotNull(
+                                                    if (mins >= 60) "${mins / 60}h" else null,
+                                                    if (mins % 60 > 0) "${mins % 60}m" else null,
+                                                )
+                                                .joinToString(" ") + "+ before departure"
+                                        else "Before departure"
+                                    val chargeText =
+                                        when {
+                                            pct != null -> "$pct% fee"
+                                            amt != null -> "₹$amt fee"
+                                            else -> "As per operator"
+                                        }
+                                    Row(Modifier.fillMaxWidth()) {
+                                        Text(whenText, Modifier.weight(1f))
+                                        Text(chargeText, fontWeight = FontWeight.Bold)
+                                    }
+                                    HorizontalDivider()
+                                }
+                            }
+                            if (s.bus?.NonRefundable == true) Note("Non-refundable fare")
+                        }
+                    }
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Title(sections[1])
+                            Surface(shape = curves, color = colors.primaryContainer) {
+                                Column(Modifier.fillMaxWidth().padding(gap)) {
+                                    Title(s.route.title)
+                                    Text(listOfNotNull(s.bus?.CompanyName, s.bus?.Duration?.takeIf { it.isNotBlank() })
+                                        .joinToString("  •  "))
+                                    Text(s.bus?.BusTypeName.orEmpty())
+                                }
+                            }
+                            Note((chart.BoardingPoints.map { it.PickupName } +
+                                chart.DroppingPoints.map { it.DropoffName }).distinct().joinToString("  →  "))
+                        }
+                    }
+                    item {
+                        JourneyStops(sections[2], s.from?.name.orEmpty(),
+                            chart.BoardingPoints.map { it.PickupTime to it.PickupName })
+                    }
+                    item {
+                        JourneyStops(sections[3], s.to?.name.orEmpty(),
+                            chart.DroppingPoints.map { it.DropoffTime to it.DropoffName })
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun JourneyStops(title: String, city: String, stops: List<Pair<String, String>>) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Title(title)
+        Note(city)
+        if (stops.isEmpty()) Note("No stops supplied by the operator.")
+        stops.forEach { (time, name) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(time.tripTime(), Modifier.weight(.38f), style = MaterialTheme.typography.labelMedium)
+                Box(Modifier.padding(horizontal = 10.dp).size(7.dp).background(colors.primary, CircleShape))
+                Text(name, Modifier.weight(.62f))
+            }
+            HorizontalDivider()
         }
     }
 }
@@ -556,6 +655,16 @@ fun Passengers(s: State, vm: TravelViewModel) {
                         vm.contact(email = it.trim())
                     }
                 }
+                Row(
+                    Modifier.fillMaxWidth().toggleable(s.rememberContact, role = Role.Checkbox,
+                        onValueChange = vm::rememberContact).padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(s.rememberContact, null)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Remember phone and email on this device")
+                }
+                if (s.rememberContact) Note("Saved securely when you hold seats. Uncheck to forget.")
             }
             Panel {
                 Title("Passenger details")
@@ -830,7 +939,7 @@ fun Review(s: State, vm: TravelViewModel) {
                 Note(
                     if (s.wallet)
                         "Your wallet will be charged up to the payable amount. Pay any remainder through Cashfree."
-                    else "Review the final amount in Cashfree before payment."
+                    else "Cashfree opens in your browser. Close the tab after payment to check your ticket. If debited, wait for confirmation before retrying."
                 )
                 if (left in 1..89) {
                     Text(

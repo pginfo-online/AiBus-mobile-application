@@ -37,6 +37,13 @@ class ModulesTest {
     private val fleet = listOf(morning, evening)
 
     @Test
+    fun onlyShowRatingsWithinFivePointScale() {
+        assertNull(morning.ratingLabel)
+        assertNull(morning.copy(Rating = kotlinx.serialization.json.JsonPrimitive(94)).ratingLabel)
+        assertEquals("★  4.5", morning.copy(Rating = kotlinx.serialization.json.JsonPrimitive("4.5")).ratingLabel)
+    }
+
+    @Test
     fun groupsCombineAcrossCriteria() {
         assertEquals(
             listOf(morning),

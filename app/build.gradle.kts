@@ -16,8 +16,8 @@ android {
         applicationId = "com.worknai.aibus"
         minSdk = 26
         targetSdk = 37
-        versionCode = 7
-        versionName = "1.0"
+        versionCode = 8
+        versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -25,6 +25,8 @@ android {
     buildTypes {
         debug {
             val usb = providers.gradleProperty("AIBUS_USB_UAT").orNull == "true"
+            val sdkTest = providers.gradleProperty("AIBUS_TEST_NATIVE_CHECKOUT").orNull == "true"
+            buildConfigField("boolean", "NATIVE_CHECKOUT", sdkTest.toString())
             applicationIdSuffix = if (usb) ".uat" else ".debug"
             val endpoint = if (usb) {
                 "http://127.0.0.1:4187/api/v1/"
@@ -33,16 +35,11 @@ android {
                     .orElse("https://api.aibus.store/api/v1/")
                     .get()
             }
-            val cfEnv = providers.gradleProperty("AIBUS_CASHFREE_ENV")
-                .orElse(if (usb) "sandbox" else "auto")
-                .get()
-            require(cfEnv in setOf("sandbox", "production", "auto")) {
-                "AIBUS_CASHFREE_ENV must be sandbox, production, or auto"
-            }
             buildConfigField("String", "API", "\"$endpoint\"")
-            buildConfigField("String", "CASHFREE_ENV", "\"$cfEnv\"")
+            buildConfigField("String", "CASHFREE_ENV", "\"sandbox\"")
         }
         release {
+            buildConfigField("boolean", "NATIVE_CHECKOUT", "false")
             val url = providers.gradleProperty("AIBUS_API")
                 .orElse("https://api.aibus.store/api/v1/")
                 .get()
@@ -73,6 +70,7 @@ dependencies {
     implementation(libs.converter)
     implementation(libs.json)
     implementation(libs.cashfree)
+    implementation(libs.browser)
     implementation(libs.hilt)
     ksp(libs.daggerCompiler)
     implementation(libs.room)

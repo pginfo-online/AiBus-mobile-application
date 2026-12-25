@@ -359,11 +359,11 @@ fun Cities(s: State, vm: TravelViewModel, origin: Boolean, back: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(if (origin) "Leaving from" else "Going to", Modifier.weight(1f),
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            IconButton({ vm.cities(q) }, enabled = !s.busy) {
+            IconButton({ vm.cities(q, force = true) }, enabled = !s.busy) {
                 Icon(Icons.Outlined.Refresh, "Refresh cities")
             }
         }
-        if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (s.busy) Loading(2)
         else if (s.cities.isEmpty()) {
             Panel {
                 Title(if (s.message != null) "Cities unavailable" else "No cities found")
@@ -372,7 +372,10 @@ fun Cities(s: State, vm: TravelViewModel, origin: Boolean, back: () -> Unit) {
                 else Action("Show top cities") { q = ""; vm.cities("") }
             }
         } else
-            LazyColumn {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                if (q.isNotBlank()) item {
+                    Note(if (s.cities.size == 1) "1 matching city" else "${s.cities.size} matching cities")
+                }
                 if (q.isBlank()) {
                     if (s.recent.isNotEmpty()) {
                         item { Title("Recent searches") }
@@ -401,7 +404,16 @@ fun Cities(s: State, vm: TravelViewModel, origin: Boolean, back: () -> Unit) {
                             if (city.providerCityId == other?.providerCityId)
                                 ({ Note(if (origin) "Already your destination" else "Already your departure") })
                             else if (city.State.isBlank()) null else ({ Note(city.State) }),
-                        leadingContent = { Icon(Icons.Outlined.LocationCity, null) },
+                        leadingContent = {
+                            Box(Modifier.size(40.dp).background(colors.surfaceVariant, CircleShape),
+                                contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.LocationCity, null, Modifier.size(21.dp), tint = colors.primary)
+                            }
+                        },
+                        trailingContent = {
+                            if (city.providerCityId != other?.providerCityId)
+                                Icon(Icons.Outlined.ChevronRight, null, tint = colors.outline)
+                        },
                         modifier =
                             Modifier.clickable(enabled = city.providerCityId != other?.providerCityId) {
                                 vm.choose(city, origin)
@@ -446,7 +458,7 @@ fun ResultsScreen(s: State, vm: TravelViewModel) {
         }
     fun List<String>.flip(item: String) = if (item in this) this - item else this + item
     val state = rememberLazyListState()
-    LaunchedEffect(selected, sort) { state.scrollToItem(0) }
+    LaunchedEffect(selected, sort, s.date) { state.scrollToItem(0) }
     Column {
         Surface(shadowElevation = 2.dp) {
             Row(
@@ -495,9 +507,9 @@ fun ResultsScreen(s: State, vm: TravelViewModel) {
                 s.busy && buses.isEmpty() -> Loading()
                 buses.isEmpty() ->
                     Panel {
-                        Title(if (selected.isNotEmpty()) "No matching buses" else "No buses found")
-                        Note("Change the date, route or filters to see more options.")
-                        if (selected.isNotEmpty())
+                        Title(if (s.message != null) "Search unavailable" else if (selected.isNotEmpty()) "No matching buses" else "No buses found")
+                        if (s.message == null) Note("Change the date, route or filters to see more options.")
+                        if (selected.isNotEmpty() && s.message == null)
                             Action("Reset filters") { selected = emptyList() }
                         else Action("Retry") { vm.search(false) }
                     }
@@ -517,35 +529,6 @@ fun ResultsScreen(s: State, vm: TravelViewModel) {
                                 Modifier.animateItem().clickable(enabled) { vm.chart(b) },
                                 compact = true,
                             ) {
-                                if (b.BoardingPoints.isNotEmpty()) {
-                                    Row(
-                                        Modifier.fillMaxWidth()
-                                            .background(colors.background, RoundedCornerShape(8.dp))
-                                            .padding(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            "From",
-                                            Modifier.background(
-                                                    Color(0xffffde78),
-                                                    RoundedCornerShape(4.dp),
-                                                )
-                                                .padding(horizontal = 5.dp),
-                                            color = Color(0xff292120),
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Note(
-                                            b.BoardingPoints.take(2).joinToString("  ›  ") {
-                                                it.PickupName
-                                            } +
-                                                if (b.BoardingPoints.size > 2)
-                                                    "  +${b.BoardingPoints.size - 2} stops"
-                                                else ""
-                                        )
-                                    }
-                                }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(
@@ -553,7 +536,14 @@ fun ResultsScreen(s: State, vm: TravelViewModel) {
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 18.sp,
                                         )
-                                        Note("${b.Duration}  •  ${b.AvailableSeats} seats left")
+                                        val seats = when (b.AvailableSeats) {
+                                            0 -> "Sold out"
+                                            1 -> "1 seat left"
+                                            else -> "${b.AvailableSeats} seats left"
+                                        }
+                                        Text(listOf(b.Duration, seats).filter { it.isNotBlank() }.joinToString("  •  "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (b.AvailableSeats in 1..4) colors.error else colors.onSurfaceVariant)
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
@@ -584,6 +574,15 @@ fun ResultsScreen(s: State, vm: TravelViewModel) {
                                             tint = colors.primary,
                                         )
                                     else Note("Booking closed")
+                                }
+                                b.BoardingPoints.firstOrNull()?.let { stop ->
+                                    HorizontalDivider()
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Outlined.Place, null, Modifier.size(16.dp), tint = colors.primary)
+                                        Spacer(Modifier.width(5.dp))
+                                        Box(Modifier.weight(1f)) { Note(stop.PickupName) }
+                                        if (b.BoardingPoints.size > 1) Note("+${b.BoardingPoints.size - 1} more")
+                                    }
                                 }
                             }
                         }

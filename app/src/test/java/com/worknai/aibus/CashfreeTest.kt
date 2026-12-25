@@ -9,6 +9,17 @@ class CashfreeTest {
     private val session = CashfreeSession("booking-01", "session", "sandbox")
     private val intent = Payment(session.orderId, session.orderId, "CASHFREE", session)
 
+    @Test fun hostedCheckoutUsesOnlyTheConfiguredOriginAndOrder() {
+        val api = "https://api.aibus.store/api/v1/"
+        assertEquals(api + "payments/checkout/booking-01", intent.checkoutUrl(api, "sandbox"))
+        assertThrows(IllegalArgumentException::class.java) { intent.checkoutUrl(api, "production") }
+        assertThrows(IllegalArgumentException::class.java) { intent.checkoutUrl("http://test/api/v1/", "sandbox") }
+        for (bad in listOf("../redirect", "foo?token=x", "order#fragment", "a".repeat(46))) {
+            val tampered = Payment(bad, bad, "CASHFREE", session.copy(orderId = bad))
+            assertThrows(IllegalArgumentException::class.java) { tampered.checkoutUrl(api, "sandbox") }
+        }
+    }
+
     @Test fun checkoutAndResumeUseBackendPayload() {
         val payload = """{"merchantTxnId":"booking-01","gatewayOrderId":"booking-01",
             "gateway":"CASHFREE","sdkPayload":{"orderId":"booking-01",

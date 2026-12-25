@@ -1,33 +1,27 @@
-1 . Update app/build.gradle.kts:
+# AiBus Android
 
+## USB sandbox
 
-buildConfigField("String", "API", "\"https://api.aibus.store/api/v1/\"")
+The debug app enforces sandbox sessions. The release app enforces production sessions. The default debug URL points to the remote API, which can reject test checkout when configured for live payments. For checkout testing use a sandbox backend and a separate package on the phone.
 
+Start the backend with simulated SMS, demo inventory and sandbox credentials as described in the [USB verification report](verification/usb-dec25/README.md). Run these commands from the mobile directory.
 
-https://api.aibus.store/api/v1
+```sh
+adb devices
+adb reverse tcp:4187 tcp:4187
+./gradlew -PAIBUS_USB_UAT=true :app:installDebug :app:installDebugAndroidTest
+adb shell am start -n com.worknai.aibus.uat/com.worknai.aibus.MainActivity
+```
 
+Reapply the port forwarding after a USB reconnect. The UAT application expects the local server on port 4187. For a remote sandbox, set the Gradle property AIBUS_API to its HTTPS API root ending in /api/v1/ and omit AIBUS_USB_UAT. Install the debug package with `./gradlew :app:installDebug`.
 
+## Build checks
 
-## 2
+```sh
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+```
 
-cd /Users/worknai/Documents/2030/jan/AiBusNew/mobile
-
-adb -s 24c3c4f4 reverse tcp:3009 tcp:3009
-
-
-## 3
-
-
-./gradlew assembleDebug
-
-adb -s 24c3c4f4 install -r app/build/outputs/apk/debug/app-debug.apk
-
-
-## 4 
-
-
-adb -s 24c3c4f4 shell am start \
-  -n com.worknai.aibus.debug/com.worknai.aibus.MainActivity
+Use the release signing and distribution workflow for store builds. Keep payment credentials on the backend.
 
 
 
@@ -36,17 +30,16 @@ adb -s 24c3c4f4 shell am start \
 
 
 
-/////////////////
 
 
-with the live url : https://api.aibus.store
+## run with the live baceknd url :
 
-cd /Users/worknai/Documents/2030/jan/AiBusNew/mobile
 
-export PATH="$PATH:/Users/worknai/Library/Android/sdk/platform-tools"
 
 adb devices
-./gradlew :app:assembleDebug
-adb -s 24c3c4f4 install -r app/build/outputs/apk/debug/app-debug.apk
-adb -s 24c3c4f4 shell am start \
-  -n com.worknai.aibus.debug/com.worknai.aibus.MainActivity
+./gradlew clean :app:installDebug \
+  -PAIBUS_API=https://api.aibus.store/api/v1/ \
+  -PAIBUS_USB_UAT=false
+
+adb shell am start -n com.worknai.aibus.debug/com.worknai.aibus.MainActivity
+

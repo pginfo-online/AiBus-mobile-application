@@ -43,6 +43,8 @@ class Repository @Inject constructor(private val storage: Storage) {
             .addInterceptor { chain ->
                 val req = chain.request()
                 val builder = req.newBuilder().header("X-Request-ID", UUID.randomUUID().toString())
+                if (req.url.encodedPath.endsWith("/bookings/checkout-session"))
+                    builder.header("X-Cashfree-Environment", BuildConfig.CASHFREE_ENV)
                 if (!req.url.encodedPath.contains("/auth/"))
                     synchronized(refreshLock) {
                         tokens?.let {
@@ -170,6 +172,7 @@ class Repository @Inject constructor(private val storage: Storage) {
 
     private fun session(t: Tokens?) {
         if (t == null) {
+            storage.write("accountContact", null)
             storage.write("accountTrips", null)
             storage.write("pending", null)
             storage.write("checkoutHold", null)
@@ -211,6 +214,7 @@ class Repository @Inject constructor(private val storage: Storage) {
         val next = result.value().tokens
         synchronized(refreshLock) {
             generation++
+            storage.write("accountContact", null)
             storage.write("accountTrips", null)
             session(next)
         }
@@ -341,7 +345,31 @@ class Repository @Inject constructor(private val storage: Storage) {
 
     suspend fun profile() = read { api.profile().value() }
 
-    suspend fun cities(q: String) = read { api.cities(q).value().distinctBy { it.providerCityId } }
+    private val cityCache = android.util.LruCache<String, Pair<Long, List<City>>>(24)
+
+    suspend fun cities(q: String, force: Boolean = false): List<City> {
+        val key = q.lowercase()
+        val now = android.os.SystemClock.elapsedRealtime()
+        cityCache.get(key)?.let { (time, cities) ->
+            if (!force && now - time < 300_000) return cities
+        }
+        val result = read { api.cities(q).value().distinctBy { it.providerCityId } }
+        if (result.isNotEmpty()) cityCache.put(key, now to result)
+        return result
+    }
+
+    private val contactKey get() = if (signedIn) "accountContact" else "guestContact"
+
+    fun savedContact(): Contact? = synchronized(refreshLock) {
+        storage.read(contactKey)?.let { raw ->
+            runCatching { json.decodeFromString<Contact>(raw) }.getOrNull()
+        }
+    }
+
+    fun saveContact(contact: Contact?, account: Boolean) = synchronized(refreshLock) {
+        if (signedIn == account)
+            storage.write(contactKey, contact?.let { json.encodeToString(it.copy(customerName = "")) })
+    }
 
     private fun Route.query() =
         mapOf(

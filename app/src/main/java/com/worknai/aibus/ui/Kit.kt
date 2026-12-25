@@ -14,6 +14,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentType
@@ -137,30 +140,28 @@ fun Field(
 @Composable
 fun Loading(rows: Int = 3) {
     val transition = rememberInfiniteTransition(label = "Shimmer")
-    val translate by
-        transition.animateFloat(
-            initialValue = -400f,
-            targetValue = 1200f,
-            animationSpec =
-                infiniteRepeatable(
-                    animation = tween(durationMillis = 1150, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart,
-                ),
-            label = "ShimmerSweep",
-        )
-    val base = colors.outlineVariant.copy(alpha = 0.35f)
-    val highlight = colors.surfaceVariant.copy(alpha = 0.85f)
-    val brush =
-        Brush.linearGradient(
-            colors = listOf(base, highlight, base),
-            start = Offset(translate - 280f, 0f),
-            end = Offset(translate, 220f),
-        )
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val sweep = transition.animateFloat(
+        initialValue = -.45f,
+        targetValue = 1.45f,
+        animationSpec = infiniteRepeatable(tween(1250, easing = LinearEasing)),
+        label = "Loading sweep",
+    )
+    val base = colors.outlineVariant.copy(alpha = .35f)
+    val highlight = colors.surfaceVariant.copy(alpha = .85f)
+    Column(Modifier.semantics { contentDescription = "Loading" },
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         repeat(rows) {
             Panel {
-                listOf(.82f, .52f, .68f).forEach {
-                    Box(Modifier.fillMaxWidth(it).height(18.dp).background(brush, CircleShape))
+                listOf(.82f, .52f, .68f).forEach { fraction ->
+                    Box(Modifier.fillMaxWidth(fraction).height(16.dp).clip(CircleShape).drawBehind {
+                        // Read animation state at draw time without recomposing the card.
+                        val x = size.width * sweep.value
+                        drawRect(Brush.linearGradient(
+                            listOf(base, highlight, base),
+                            Offset(x - size.width * .4f, 0f),
+                            Offset(x + size.width * .4f, size.height),
+                        ))
+                    })
                 }
             }
         }

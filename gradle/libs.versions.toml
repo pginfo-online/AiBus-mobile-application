@@ -10,6 +10,7 @@ kotlin = "2.5.0"
 composeBom = "2026.12.00"
 
 [libraries]
+browser = "androidx.browser:browser:1.10.0"
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }
