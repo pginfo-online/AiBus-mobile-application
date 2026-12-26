@@ -434,6 +434,20 @@ fun LuggageCatIllustration(modifier: Modifier = Modifier) {
             style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round),
         )
         // Cat head & ears
+        val leftEar = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.35f, h * 0.31f)
+            lineTo(w * 0.37f, h * 0.22f)
+            lineTo(w * 0.41f, h * 0.29f)
+            close()
+        }
+        val rightEar = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.42f, h * 0.29f)
+            lineTo(w * 0.45f, h * 0.22f)
+            lineTo(w * 0.47f, h * 0.31f)
+            close()
+        }
+        drawPath(leftEar, Color(0xFFE7952B))
+        drawPath(rightEar, Color(0xFFE7952B))
         drawCircle(Color(0xFFE7952B), w * 0.07f, Offset(w * 0.41f, h * 0.35f))
         drawCircle(Color(0xFF2B241E), 2.5f, Offset(w * 0.39f, h * 0.35f))
         drawCircle(Color(0xFF2B241E), 2.5f, Offset(w * 0.43f, h * 0.35f))

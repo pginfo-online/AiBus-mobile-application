@@ -15,15 +15,17 @@ class PaymentRedirectActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val rawUri = intent?.data?.toString()
         val parsed = PaymentReturn.parseReturnUri(rawUri)
+        if (parsed?.orderId == null) {
+            finish()
+            return
+        }
         val forward =
             Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(PaymentReturn.EXTRA_FROM_REDIRECT, true)
-                if (parsed != null) {
-                    parsed.orderId?.let { putExtra(PaymentReturn.EXTRA_ORDER_ID, it) }
-                    putExtra(PaymentReturn.EXTRA_INTERRUPTED, parsed.interrupted)
-                    parsed.errorCode?.let { putExtra(PaymentReturn.EXTRA_ERROR_CODE, it) }
-                }
+                putExtra(PaymentReturn.EXTRA_ORDER_ID, parsed.orderId)
+                putExtra(PaymentReturn.EXTRA_INTERRUPTED, parsed.interrupted)
+                parsed.errorCode?.let { putExtra(PaymentReturn.EXTRA_ERROR_CODE, it) }
             }
         startActivity(forward)
         finish()

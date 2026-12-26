@@ -221,7 +221,7 @@ class PaymentAndBookingsTest {
                         """{"success":true,"data":{"id":"hold-01","totalFare":210.0,"expiresAt":"2030-01-01T12:00:00Z"}}"""
                 req.path.endsWith("/bookings/checkout-session") ->
                     200 to
-                        """{"success":true,"data":{"booking":${tripJson("bk-001", "PAYMENT_PENDING", orderId = "ord-001")},"paymentIntent":{"merchantTxnId":"ord-001","gatewayOrderId":"ord-001","gateway":"CASHFREE","sdkPayload":{"orderId":"ord-001","paymentSessionId":"sess-001","environment":"sandbox"}}}}"""
+                        """{"success":true,"data":{"booking":${tripJson("bk-001", "PAYMENT_PENDING", orderId = "ord-001")},"paymentIntent":{"merchantTxnId":"ord-001","gatewayOrderId":"ord-001","gateway":"CASHFREE","amount":210.0,"currency":"INR","sdkPayload":{"orderId":"ord-001","paymentSessionId":"sess-001","environment":"${BuildConfig.CASHFREE_ENV}"}}}}"""
                 req.path.endsWith("/payments/verify") -> {
                     verifyCount.incrementAndGet()
                     currentStatus.set("CONFIRMED")
@@ -245,7 +245,7 @@ class PaymentAndBookingsTest {
         prepareReviewStep(vm, effects)
 
         vm.options(wallet = true)
-        vm.checkout(PaymentMethodRequest.NetBanking(3003, "HDFC Bank"))
+        vm.checkout(PaymentMethodRequest.UpiIntentChooser)
         waitUntil {
             effects.any { it is Effect.Pay && it.options.gatewayOrderId == "ord-001" } &&
                 vm.state.value.resumableId == "bk-001"
@@ -288,7 +288,7 @@ class PaymentAndBookingsTest {
                         """{"success":true,"data":{"id":"hold-02","totalFare":210.0,"expiresAt":"2030-01-01T12:00:00Z"}}"""
                 req.path.endsWith("/bookings/checkout-session") ->
                     200 to
-                        """{"success":true,"data":{"booking":${tripJson("bk-002", "PAYMENT_PENDING", orderId = "ord-002")},"paymentIntent":{"merchantTxnId":"ord-002","gatewayOrderId":"ord-002","gateway":"CASHFREE","sdkPayload":{"orderId":"ord-002","paymentSessionId":"sess-002","environment":"sandbox"}}}}"""
+                        """{"success":true,"data":{"booking":${tripJson("bk-002", "PAYMENT_PENDING", orderId = "ord-002")},"paymentIntent":{"merchantTxnId":"ord-002","gatewayOrderId":"ord-002","gateway":"CASHFREE","amount":210.0,"currency":"INR","sdkPayload":{"orderId":"ord-002","paymentSessionId":"sess-002","environment":"${BuildConfig.CASHFREE_ENV}"}}}}"""
                 req.path.endsWith("/payments/verify") -> {
                     val reqOrder =
                         json.parseToJsonElement(req.body).jsonObject["gatewayOrderId"]?.jsonPrimitive?.content
@@ -298,7 +298,7 @@ class PaymentAndBookingsTest {
                 req.path.endsWith("/payments/resume") -> {
                     resumeCount.incrementAndGet()
                     200 to
-                        """{"success":true,"data":{"merchantTxnId":"ord-002","gatewayOrderId":"ord-002","gateway":"CASHFREE","sdkPayload":{"orderId":"ord-002","paymentSessionId":"sess-002","environment":"sandbox"}}}"""
+                        """{"success":true,"data":{"merchantTxnId":"ord-002","gatewayOrderId":"ord-002","gateway":"CASHFREE","amount":210.0,"currency":"INR","sdkPayload":{"orderId":"ord-002","paymentSessionId":"sess-002","environment":"${BuildConfig.CASHFREE_ENV}"}}}"""
                 }
                 req.path.endsWith("/bookings/bk-002") ->
                     200 to
@@ -311,6 +311,11 @@ class PaymentAndBookingsTest {
         prepareReviewStep(vm, effects)
         vm.checkout()
         waitUntil { vm.state.value.resumableId == "bk-002" && !vm.state.value.busy }
+
+        vm.paymentResult("wrong-order", interrupted = false)
+        vm.paymentResult(null, interrupted = true)
+        Thread.sleep(100)
+        assertTrue(calls.none { it.path.endsWith("/payments/verify") })
 
         // User closes Cashfree sheet before paying
         vm.paymentResult("ord-002", interrupted = true, errorCode = "payment_aborted")
@@ -332,6 +337,7 @@ class PaymentAndBookingsTest {
             effects.count { it is Effect.Pay } == payCountBefore + 1 && !vm.state.value.busy
         }
         assertEquals(1, resumeCount.get())
+        assertEquals(BuildConfig.CASHFREE_ENV, calls.single { it.path.endsWith("/payments/resume") }.cashfreeEnv)
 
         // Gateway declines / fails payment on backend -> pending order cleared cleanly
         paymentStatus.set("FAILED")
@@ -342,6 +348,57 @@ class PaymentAndBookingsTest {
         assertNull(vm.state.value.resumableId)
         assertNull(store.read("pending"))
         assertFalse(vm.state.value.uncertain)
+    }
+
+    @Test
+    fun interruptedCreationRecoversHeldBookingOnlyOnExplicitPaymentAction() {
+        store.write("guestCheckoutHold", "hold-before-order")
+        val started = AtomicBoolean(false)
+        handler = { req ->
+            when {
+                req.path.endsWith("/holds/hold-before-order") ->
+                    200 to """{"success":true,"data":{"bookingId":"held-1"}}"""
+                req.path.endsWith("/bookings/held-1") -> {
+                    val trip = if (started.get()) tripJson("held-1", "PAYMENT_PENDING")
+                        else tripJson("held-1", "HELD", orderId = null)
+                    200 to """{"success":true,"data":$trip}"""
+                }
+                req.path.endsWith("/payments/intent") -> {
+                    started.set(true)
+                    200 to """{"success":true,"data":{"merchantTxnId":"ord-held-1","gatewayOrderId":"ord-held-1","gateway":"CASHFREE","amount":210,"currency":"INR","sdkPayload":{"orderId":"ord-held-1","paymentSessionId":"new-session","environment":"${BuildConfig.CASHFREE_ENV}"}}}"""
+                }
+                else -> 404 to "{}"
+            }
+        }
+        val (vm, effects) = createVm()
+        waitUntil { vm.state.value.trip?.status == "HELD" && !vm.state.value.busy }
+        assertFalse(started.get())
+        vm.startHeldPayment()
+        vm.startHeldPayment()
+        waitUntil { effects.any { it is Effect.Pay } && !vm.state.value.busy }
+        assertEquals(1, calls.count { it.path.endsWith("/payments/intent") })
+        assertEquals("held-1", vm.state.value.resumableId)
+        assertFalse(store.read("guestPending")!!.contains("new-session"))
+    }
+
+    @Test
+    fun checkoutMustMatchTheBookingAndWalletRemainder() {
+        val trip = json.decodeFromString<Trip>(tripJson("one", "PAYMENT_PENDING"))
+            .copy(walletAmount = JsonPrimitive("50.00"))
+        val order = Payment("ord-one", "ord-one", "CASHFREE",
+            CashfreeSession("ord-one", "token", "sandbox"), amount = 160.0, currency = "INR")
+        order.validateFor(trip, "sandbox")
+        for (bad in listOf(
+            order.copy(amount = 210.0), order.copy(currency = "USD"),
+            order.copy(expiresAt = "2000-01-01T00:00:00Z"),
+            order.copy(sdkPayload = order.sdkPayload.copy(paymentSessionId = "bad token")),
+        )) assertThrows(IllegalArgumentException::class.java) { bad.validateFor(trip, "sandbox") }
+        assertThrows(IllegalArgumentException::class.java) {
+            order.validateFor(trip.copy(payments = emptyList()), "sandbox")
+        }
+        val fare = computeFareBreakdown(emptyList(), Hold("held", 210.0, ""), null, true, 209.50)
+        assertEquals(1.0, fare.finalPayable, 0.001)
+        assertEquals(209.0, fare.walletApplied, 0.001)
     }
 
     @Test

@@ -465,7 +465,7 @@ fun Home(s: State, vm: TravelViewModel, offers: com.worknai.aibus.feature.offers
                     Text("Offers", fontSize = 21.sp, fontWeight = FontWeight.Bold)
                     Note("Get deals on bus tickets")
                 }
-                TextButton({ vm.go(Page.Offers) }) {
+                TextButton({ vm.go(Page.OffersCatalog) }) {
                     Text(
                         "View all offers",
                         fontWeight = FontWeight.SemiBold,
@@ -508,9 +508,14 @@ fun Home(s: State, vm: TravelViewModel, offers: com.worknai.aibus.feature.offers
             if (deals.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(deals, key = { it.code }, contentType = { "offer" }) { o ->
-                        com.worknai.aibus.feature.offers.Deal(o, Modifier.width(272.dp)) {
-                            offers.selectedCode = o.code
-                            vm.go(Page.Offers)
+                        com.worknai.aibus.feature.offers.RedBusOfferCard(
+                            offer = o,
+                            modifier = Modifier.width(296.dp),
+                            compact = true,
+                            showCategoryPill = false,
+                        ) {
+                            offers.openOffer(o.code)
+                            vm.go(Page.OfferDetail)
                         }
                     }
                 }

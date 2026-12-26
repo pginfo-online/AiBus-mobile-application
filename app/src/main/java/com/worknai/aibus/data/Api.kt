@@ -63,7 +63,15 @@ interface Api {
     @GET("holds/{id}") suspend fun held(@Path("id") id: String): Envelope<JsonObject>
 
     @GET("offers")
-    suspend fun offers(@Query("page") page: Int, @Query("type") type: String?): OfferPage
+    suspend fun offers(
+        @Query("page") page: Int,
+        @Query("type") type: String?,
+        @Query("q") q: String? = null,
+        @Query("sort") sort: String? = null,
+    ): OfferPage
+
+    @GET("offers/my-savings")
+    suspend fun offersSummary(): Envelope<OffersSummary>
 
     @GET("offers/{code}") suspend fun offer(@Path("code") code: String): Envelope<Offer>
 
@@ -109,12 +117,20 @@ interface Api {
         @Body body: JsonObject,
     ): Envelope<Session>
 
+    @POST("payments/intent")
+    suspend fun startPayment(
+        @Header("Idempotency-Key") key: String,
+        @Body body: Map<String, String>,
+    ): Envelope<Payment>
+
     @POST("payments/resume") suspend fun resume(@Body body: Verification): Envelope<Payment>
+
+    @POST("payments/qr")
+    suspend fun createDynamicQr(@Body body: JsonObject): Envelope<DynamicQrResponse>
 
     @GET("payments/options")
     suspend fun paymentOptions(
         @Query("amount") amount: Double? = null,
-        @Query("paymentSessionId") paymentSessionId: String? = null,
         @Query("bookingId") bookingId: String? = null,
     ): Envelope<PaymentOptionsResult>
 
@@ -129,6 +145,7 @@ interface Api {
         @Query("cursor") cursor: String?,
         @Query("filter") filter: String?,
         @Query("limit") limit: Int = 20,
+        @Query("q") q: String? = null,
     ): Envelope<History>
 
     @GET("bookings/{id}") suspend fun trip(@Path("id") id: String): Envelope<Trip>

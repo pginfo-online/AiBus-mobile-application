@@ -113,4 +113,37 @@ class CashfreeTest {
         assertEquals(42.0, breakup.walletApplied, 0.01)
         assertEquals(2258.55, breakup.finalPayable, 0.01)
     }
+
+    @Test fun qrCodecStripsDataUrlPrefixAndWhitespaceSafely() {
+        val codec = com.worknai.aibus.payment.UpiQrCodec
+        assertEquals(
+            "iVBORw0KGgo=",
+            codec.stripDataUrlPrefix("data:image/png;base64,iVBORw0K\nGgo="),
+        )
+        assertEquals("RAWBASE64==", codec.stripDataUrlPrefix("  RAWBASE64== \r\n"))
+        assertEquals("", codec.stripDataUrlPrefix("data:image/png;base64,   "))
+    }
+
+    @Test fun dynamicQrResponseAndQrPaymentMethodDecodeCleanly() {
+        val raw = """
+            {
+                "kind":"booking",
+                "gateway":"CASHFREE",
+                "bookingId":"11111111-1111-4111-8111-111111111111",
+                "merchantTxnId":"ord_qr_android_1",
+                "gatewayOrderId":"ord_qr_android_1",
+                "cfPaymentId":"cf_99001",
+                "qrCode":"data:image/png;base64,iVBORw0KGgo=",
+                "channel":"qrcode",
+                "amount":640.0,
+                "currency":"INR"
+            }
+        """
+        val json = Json { ignoreUnknownKeys = true }
+        val decoded = json.decodeFromString<DynamicQrResponse>(raw)
+        assertEquals("ord_qr_android_1", decoded.merchantTxnId)
+        assertEquals("qrcode", decoded.channel)
+        assertEquals(640.0, decoded.amount, 0.01)
+        assertTrue(PaymentMethodRequest.entries.contains(PaymentMethodRequest.UpiQrCode))
+    }
 }

@@ -10,7 +10,6 @@ import android.os.Bundle
 import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
@@ -97,6 +96,10 @@ class PaymentCheckoutActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!BuildConfig.DEBUG || BuildConfig.CASHFREE_ENV != "sandbox") {
+            finish()
+            return
+        }
         enableEdgeToEdge()
 
         val rawOrder = intent.getStringExtra(EXTRA_EXPECTED_ORDER_ID)
@@ -350,7 +353,6 @@ class PaymentCheckoutActivity : ComponentActivity() {
                 loadWithOverviewMode = true
             }
             val web = this
-            addJavascriptInterface(CashfreeWebBridge(context, web), "Android")
             CookieManager.getInstance().apply {
                 setAcceptCookie(true)
                 setAcceptThirdPartyCookies(web, true)
@@ -541,49 +543,5 @@ class PaymentCheckoutActivity : ComponentActivity() {
             }
         setResult(RESULT_CANCELED, result)
         finish()
-    }
-
-    private inner class CashfreeWebBridge(
-        private val ctx: Context,
-        private val web: WebView,
-    ) {
-        @JavascriptInterface
-        fun getAppList(): String = com.worknai.aibus.payment.CashfreeCheckoutEngine.buildAppListJson(ctx)
-
-        @JavascriptInterface
-        fun isAppInstalled(packageName: String?): Boolean {
-            if (packageName.isNullOrBlank()) return false
-            return runCatching {
-                @Suppress("DEPRECATION")
-                ctx.packageManager.getPackageInfo(packageName, 0)
-                true
-            }.getOrDefault(false)
-        }
-
-        @JavascriptInterface
-        fun openApp(upiAppId: String?, intentUrl: String?) {
-            val url = intentUrl?.trim() ?: return
-            if (!url.contains("://")) return
-            val scheme = url.substringBefore("://").lowercase()
-            if (scheme !in PaymentReturn.UPI_SCHEMES && !url.startsWith("intent://", ignoreCase = true)) {
-                return
-            }
-            web.post {
-                if (upiAppId.isNullOrBlank() || scheme !in PaymentReturn.UPI_SCHEMES) {
-                    launchExternalPaymentApp(url, web)
-                } else {
-                    val direct =
-                        Intent(Intent.ACTION_VIEW, url.toUri()).apply {
-                            setPackage(upiAppId)
-                            addCategory(Intent.CATEGORY_BROWSABLE)
-                        }
-                    try {
-                        startActivity(direct)
-                    } catch (_: ActivityNotFoundException) {
-                        launchExternalPaymentApp(url, web)
-                    }
-                }
-            }
-        }
     }
 }

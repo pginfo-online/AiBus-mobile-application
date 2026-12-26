@@ -1,13 +1,14 @@
 package com.worknai.aibus.feature.bus
 
-import android.graphics.BitmapFactory
+import android.content.Intent
+import androidx.core.net.toUri
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
@@ -17,15 +18,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -35,7 +30,6 @@ import com.worknai.aibus.feature.Rider
 import com.worknai.aibus.feature.State
 import com.worknai.aibus.feature.TravelViewModel
 import com.worknai.aibus.feature.offers.OffersViewModel
-import com.worknai.aibus.payment.CashfreeCheckoutEngine
 import com.worknai.aibus.ui.*
 import java.text.NumberFormat
 import java.util.Locale
@@ -52,17 +46,6 @@ private fun Double.rupeesBreakup(): String =
             maximumFractionDigits = 2
         }
         .format(this)
-
-private fun fallbackPopularBanks(apiBanks: List<PaymentOptionChoice>): List<PaymentOptionChoice> {
-    if (apiBanks.isNotEmpty()) return apiBanks
-    return listOf(
-        PaymentOptionChoice("NETBANKING", "0", "HDFC Bank", nick = "HDFC Bank"),
-        PaymentOptionChoice("NETBANKING", "0", "ICICI Bank", nick = "ICICI Bank"),
-        PaymentOptionChoice("NETBANKING", "0", "State Bank of India", nick = "SBI"),
-        PaymentOptionChoice("NETBANKING", "0", "Axis Bank", nick = "Axis Bank"),
-        PaymentOptionChoice("NETBANKING", "0", "Kotak Mahindra Bank", nick = "Kotak"),
-    )
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,10 +77,6 @@ fun Review(
     var infoSheet by rememberSaveable { mutableStateOf<String?>(null) }
     var showCouponField by rememberSaveable { mutableStateOf(true) }
     var showOffersSheet by rememberSaveable { mutableStateOf(false) }
-    var showCardSheet by rememberSaveable { mutableStateOf(false) }
-    var showAllBanksSheet by rememberSaveable { mutableStateOf(false) }
-    var selectedOptionKey by rememberSaveable { mutableStateOf("") }
-    var vpaInput by rememberSaveable { mutableStateOf("") }
     var showWalletDetails by rememberSaveable { mutableStateOf(false) }
 
     val offersState by offers.state.collectAsStateWithLifecycle()
@@ -105,7 +84,13 @@ fun Review(
         if (showOffersSheet && offersState.items.isEmpty()) offers.load()
     }
 
+    LaunchedEffect(hold.id, fare.finalPayable) { vm.loadPaymentOptions(fare.finalPayable) }
     val options = s.paymentOptions
+    val context = LocalContext.current
+    val hasUpiApp = remember(context) {
+        val intent = Intent(Intent.ACTION_VIEW, "upi://pay".toUri())
+        runCatching { intent.resolveActivity(context.packageManager) != null }.getOrDefault(false)
+    }
     val canPay = secondsLeft > 0 && !s.busy && !s.writing && !s.uncertain && (s.coupon.isEmpty() || s.discount != null)
 
     fun triggerPay(method: PaymentMethodRequest) {
@@ -450,7 +435,7 @@ fun Review(
                     Panel {
                         Row(
                             Modifier.fillMaxWidth()
-                                .toggleable(s.wallet, role = Role.Checkbox) {
+                                .toggleable(s.wallet, enabled = !s.writing, role = Role.Checkbox) {
                                     vm.options(wallet = it)
                                 },
                             verticalAlignment = Alignment.CenterVertically,
@@ -498,351 +483,41 @@ fun Review(
                 }
 
                 if (fare.finalPayable >= 1.0) {
-                    if (s.paymentOptionsLoading && options == null) {
-                        Surface(
-                            shape = curves,
-                            color = colors.surface,
-                            border = BorderStroke(1.dp, colors.outlineVariant),
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Note("Loading Cashfree payment methods…")
-                            }
-                        }
-                    }
-
-                    // 1. Preferred Options + Installed UPI Apps + Enter UPI ID + Pay by any UPI App
                     Panel {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("UPI", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            Surface(shape = RoundedCornerShape(6.dp), color = extras.successSoft) {
-                                Text(
-                                    "Instant",
-                                    Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = extras.success,
-                                )
-                            }
-                        }
-
-                        s.deviceUpiApps.forEachIndexed { idx, app ->
-                            val key = "upi_app:${app.appId}"
-                            val chosen = selectedOptionKey == key
-                            val iconBitmap = remember(app.iconBase64) {
-                                CashfreeCheckoutEngine.decodeIconBytes(app.iconBase64)?.let { bytes ->
-                                    runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
-                                        .getOrNull()
-                                }
-                            }
-                            if (idx > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .clickable { selectedOptionKey = key }
-                                        .padding(vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (iconBitmap != null) {
-                                        Image(
-                                            bitmap = iconBitmap,
-                                            contentDescription = app.displayName,
-                                            modifier = Modifier.size(30.dp).clip(CircleShape),
-                                        )
-                                    } else {
-                                        Icon(
-                                            Icons.Outlined.AccountBalanceWallet,
-                                            null,
-                                            Modifier.size(26.dp),
-                                            tint = colors.primary,
-                                        )
-                                    }
-                                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                        Text("${app.displayName} UPI", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                                    }
-                                    RadioButton(
-                                        selected = chosen,
-                                        onClick = { selectedOptionKey = key },
-                                        colors = RadioButtonDefaults.colors(selectedColor = colors.primary),
-                                    )
-                                }
-                                AnimatedVisibility(visible = chosen) {
-                                    Action("Pay ${fare.finalPayable.rupees()} via ${app.displayName}", canPay) {
-                                        triggerPay(PaymentMethodRequest.UpiIntentApp(app.appId, app.displayName))
-                                    }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
-                        val collectKey = "upi_collect"
-                        val collectSelected = selectedOptionKey == collectKey
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .clickable { selectedOptionKey = collectKey }
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.Outlined.QrCode2,
-                                    null,
-                                    Modifier.size(26.dp),
-                                    tint = colors.secondary,
-                                )
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text("Enter UPI ID", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                                    Note("Pay using name@bank or phone@upi")
-                                }
-                                RadioButton(
-                                    selected = collectSelected,
-                                    onClick = { selectedOptionKey = collectKey },
-                                    colors = RadioButtonDefaults.colors(selectedColor = colors.primary),
-                                )
-                            }
-                            AnimatedVisibility(visible = collectSelected) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    OutlinedTextField(
-                                        value = vpaInput,
-                                        onValueChange = { vpaInput = it.trim().take(100) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(12.dp),
-                                        label = { Text("UPI ID / VPA") },
-                                        placeholder = { Text("yourname@okaxis") },
-                                        keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.Email,
-                                            imeAction = ImeAction.Done,
-                                        ),
-                                    )
-                                    val validVpa = vpaInput.matches(Regex("^[a-zA-Z0-9._\\-]{2,256}@[a-zA-Z0-9]{2,64}$"))
-                                    Action(
-                                        "Verify & Pay ${fare.finalPayable.rupees()}",
-                                        canPay && validVpa,
-                                    ) {
-                                        triggerPay(PaymentMethodRequest.UpiCollect(vpaInput))
-                                    }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clickable(enabled = canPay) {
-                                    triggerPay(
-                                        PaymentMethodRequest.UpiIntentChooser(
-                                            fallbackToWeb = s.deviceUpiApps.isEmpty()
-                                        )
-                                    )
-                                }
-                                .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                Icons.Outlined.PhonelinkSetup,
-                                null,
-                                Modifier.size(26.dp),
-                                tint = extras.success,
+                            Icon(Icons.Outlined.Lock, null, Modifier.size(22.dp), tint = extras.success)
+                            Text(
+                                "Secure payment",
+                                Modifier.padding(start = 8.dp),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
                             )
-                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                Text("Pay by any UPI App", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                                Note(
-                                    if (s.deviceUpiApps.isEmpty()) "Opens UPI QR & Cashfree UPI checkout"
-                                    else "Choose from all installed UPI apps"
-                                )
-                            }
-                            Icon(Icons.Outlined.ChevronRight, null, tint = colors.onSurfaceVariant)
+                        }
+                        Note("Choose from available UPI apps, cards, net banking, wallets and Pay Later on Cashfree.")
+                        Action("Continue to Cashfree", canPay) {
+                            triggerPay(PaymentMethodRequest.AllCashfreeCheckout)
                         }
                     }
-
-                    // 2. Credit / Debit Card (matching rb_33_payments_scroll2.png)
-                    Panel {
-                        Text("Credit/Debit Card", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clickable(enabled = canPay) { showCardSheet = true }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    if ("UPI" in options?.enabledModes.orEmpty() || options?.source != "cashfree_eligibility") {
+                        OutlinedButton(
+                            onClick = { triggerPay(PaymentMethodRequest.UpiQrCode) },
+                            enabled = canPay,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
-                            Icon(Icons.Outlined.CreditCard, null, Modifier.size(26.dp), tint = colors.onSurface)
-                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                Text("Add credit / debit card", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                                Note("Visa, Master Card, RuPay and more")
-                            }
-                            Icon(Icons.Outlined.ChevronRight, null, tint = colors.onSurfaceVariant)
+                            Icon(Icons.Outlined.QrCode2, null, Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Scan & Pay via UPI QR")
                         }
                     }
-
-                    // 3. Net Banking (populated live from Cashfree API options + bank picker sheet)
-                    val banks = remember(options) { fallbackPopularBanks(options?.netbanking.orEmpty()) }
-                    Panel {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Net banking", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            if (banks.size > 4) {
-                                Text(
-                                    "View all banks",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.secondary,
-                                    modifier = Modifier.clickable { showAllBanksSheet = true },
-                                )
-                            }
-                        }
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clickable(enabled = canPay) { showAllBanksSheet = true }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    if (hasUpiApp && "UPI" in options?.enabledModes.orEmpty()) {
+                        OutlinedButton(
+                            onClick = { triggerPay(PaymentMethodRequest.UpiIntentChooser) },
+                            enabled = canPay,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
-                            Icon(Icons.Outlined.AccountBalance, null, Modifier.size(26.dp), tint = colors.onSurface)
-                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                Text("Net banking", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                                Note("All major banks available")
-                            }
-                            Icon(Icons.Outlined.ChevronRight, null, tint = colors.onSurfaceVariant)
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            banks.take(6).forEach { bank ->
-                                val key = "nb:${bank.code}:${bank.displayName}"
-                                val bankCode = bank.code.toIntOrNull() ?: 0
-                                FilterChip(
-                                    selected = selectedOptionKey == key,
-                                    onClick = {
-                                        selectedOptionKey = key
-                                        triggerPay(PaymentMethodRequest.NetBanking(bankCode, bank.displayName))
-                                    },
-                                    enabled = canPay,
-                                    label = { Text(bank.displayName, maxLines = 1) },
-                                    shape = RoundedCornerShape(10.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    // 4. Wallets (from Cashfree options)
-                    val wallets = options?.wallets.orEmpty()
-                    if (wallets.isNotEmpty()) {
-                        Panel {
-                            Text("Wallets", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            wallets.forEachIndexed { idx, w ->
-                                val key = "wallet:${w.code}"
-                                val selected = selectedOptionKey == key
-                                if (idx > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        Modifier.fillMaxWidth()
-                                            .clickable { selectedOptionKey = key }
-                                            .padding(vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.AccountBalanceWallet,
-                                            null,
-                                            Modifier.size(24.dp),
-                                            tint = colors.onSurface,
-                                        )
-                                        Text(
-                                            w.displayName,
-                                            Modifier.weight(1f).padding(horizontal = 12.dp),
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                        RadioButton(
-                                            selected = selected,
-                                            onClick = { selectedOptionKey = key },
-                                            colors = RadioButtonDefaults.colors(selectedColor = colors.primary),
-                                        )
-                                    }
-                                    AnimatedVisibility(visible = selected) {
-                                        Action("Pay ${fare.finalPayable.rupees()} via ${w.displayName}", canPay) {
-                                            triggerPay(
-                                                PaymentMethodRequest.Wallet(
-                                                    provider = w.nick ?: w.code,
-                                                    displayName = w.displayName,
-                                                    phone = s.phone,
-                                                )
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 5. Pay Later (when supported by Cashfree merchant config)
-                    val payLater = options?.payLater.orEmpty()
-                    if (payLater.isNotEmpty()) {
-                        Panel {
-                            Text("Pay Later", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            payLater.forEachIndexed { idx, p ->
-                                val key = "paylater:${p.code}"
-                                val selected = selectedOptionKey == key
-                                if (idx > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        Modifier.fillMaxWidth()
-                                            .clickable { selectedOptionKey = key }
-                                            .padding(vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.Schedule,
-                                            null,
-                                            Modifier.size(24.dp),
-                                            tint = colors.onSurface,
-                                        )
-                                        Text(
-                                            p.displayName,
-                                            Modifier.weight(1f).padding(horizontal = 12.dp),
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                        RadioButton(
-                                            selected = selected,
-                                            onClick = { selectedOptionKey = key },
-                                            colors = RadioButtonDefaults.colors(selectedColor = colors.primary),
-                                        )
-                                    }
-                                    AnimatedVisibility(visible = selected) {
-                                        Action("Pay ${fare.finalPayable.rupees()} with ${p.displayName}", canPay) {
-                                            triggerPay(
-                                                PaymentMethodRequest.PayLater(
-                                                    provider = p.nick ?: p.code,
-                                                    displayName = p.displayName,
-                                                    phone = s.phone,
-                                                )
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 6. All Cashfree Payment Options fallback card (EMI / Pay Later / QR / Simulator)
-                    Panel {
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clickable(enabled = canPay) {
-                                    triggerPay(PaymentMethodRequest.AllCashfreeCheckout)
-                                }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Outlined.Lock, null, Modifier.size(24.dp), tint = extras.success)
-                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                Text("Cashfree Secure Checkout", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                Note("Browse all UPI, Saved Cards, EMI, Wallets & Pay Later options")
-                            }
-                            Icon(Icons.Outlined.ChevronRight, null, tint = colors.onSurfaceVariant)
+                            Icon(Icons.Outlined.PhonelinkSetup, null, Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Pay with a UPI app")
                         }
                     }
                 }
@@ -909,216 +584,58 @@ fun Review(
         }
     }
 
-    // Credit / Debit Card entry sheet
-    if (showCardSheet) {
-        var cardNumber by rememberSaveable { mutableStateOf("") }
-        var holderName by rememberSaveable { mutableStateOf("") }
-        var expiryText by rememberSaveable { mutableStateOf("") }
-        var cvv by rememberSaveable { mutableStateOf("") }
-        var saveCard by rememberSaveable { mutableStateOf(false) }
-
-        val cleanCard = cardNumber.filter(Char::isDigit)
-        val cleanExp = expiryText.filter(Char::isDigit)
-        val mm = cleanExp.take(2)
-        val yy = cleanExp.drop(2).take(2)
-        val validCard =
-            cleanCard.length in 13..19 &&
-                holderName.trim().length >= 2 &&
-                mm.toIntOrNull() in 1..12 &&
-                yy.length == 2 &&
-                cvv.length in 3..4
-
-        ModalBottomSheet(
-            onDismissRequest = { showCardSheet = false },
-            containerColor = colors.surface,
-            sheetState = rememberExpandedSheetState(),
-        ) {
-            Column(
-                Modifier.imePadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = gap)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                SheetHeading("Add credit / debit card") { showCardSheet = false }
-                OutlinedTextField(
-                    value = cardNumber,
-                    onValueChange = { cardNumber = it.filter(Char::isDigit).take(19) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    label = { Text("Card number") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
-                )
-                OutlinedTextField(
-                    value = holderName,
-                    onValueChange = { holderName = it.take(80) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    label = { Text("Card holder name") },
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Words,
-                        imeAction = ImeAction.Next,
-                    ),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = expiryText,
-                        onValueChange = { expiryText = it.filter(Char::isDigit).take(4) },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        label = { Text("Expiry (MMYY)") },
-                        placeholder = { Text("0829") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
-                    )
-                    OutlinedTextField(
-                        value = cvv,
-                        onValueChange = { cvv = it.filter(Char::isDigit).take(4) },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        label = { Text("CVV") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
-                    )
-                }
-                Row(
-                    Modifier.fillMaxWidth().toggleable(saveCard, role = Role.Checkbox) { saveCard = it },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(saveCard, null)
-                    Text("Save card securely with Cashfree", fontSize = 13.sp)
-                }
-                Action("Pay ${fare.finalPayable.rupees()}", validCard && canPay) {
-                    showCardSheet = false
-                    triggerPay(
-                        PaymentMethodRequest.CardDirect(
-                            number = cleanCard,
-                            holderName = holderName.trim(),
-                            expiryMM = mm,
-                            expiryYY = yy,
-                            cvv = cvv,
-                            saveCard = saveCard,
-                        )
-                    )
-                }
-                TextButton(
-                    onClick = {
-                        showCardSheet = false
-                        triggerPay(PaymentMethodRequest.AllCashfreeCheckout)
-                    },
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                    enabled = canPay,
-                ) {
-                    Text("Or pay inside Cashfree card page")
-                }
-            }
-        }
-    }
-
-    // Net banking full bank selector sheet
-    if (showAllBanksSheet) {
-        val banks = remember(options) { fallbackPopularBanks(options?.netbanking.orEmpty()) }
-        var bankQuery by rememberSaveable { mutableStateOf("") }
-        val filteredBanks =
-            remember(banks, bankQuery) {
-                if (bankQuery.isBlank()) banks
-                else banks.filter { it.displayName.contains(bankQuery.trim(), ignoreCase = true) }
-            }
-        ModalBottomSheet(
-            onDismissRequest = { showAllBanksSheet = false },
-            containerColor = colors.surface,
-            sheetState = rememberExpandedSheetState(),
-        ) {
-            Column(
-                Modifier.fillMaxHeight(0.75f).padding(horizontal = gap).padding(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SheetHeading("Select Net banking bank") { showAllBanksSheet = false }
-                OutlinedTextField(
-                    value = bankQuery,
-                    onValueChange = { bankQuery = it.take(40) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    shape = CircleShape,
-                    placeholder = { Text("Search bank") },
-                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                )
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                    filteredBanks.forEach { bank ->
-                        val bankCode = bank.code.toIntOrNull() ?: 0
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clickable(enabled = canPay) {
-                                    showAllBanksSheet = false
-                                    triggerPay(PaymentMethodRequest.NetBanking(bankCode, bank.displayName))
-                                }
-                                .padding(vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Outlined.AccountBalance, null, Modifier.size(22.dp))
-                            Text(
-                                bank.displayName,
-                                Modifier.weight(1f).padding(horizontal = 12.dp),
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Icon(Icons.Outlined.ChevronRight, null, tint = colors.onSurfaceVariant)
-                        }
-                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
-                    }
-                }
-            }
-        }
-    }
-
     // Inline offers sheet
     if (showOffersSheet) {
+        val currentFare = hold.totalFare
+        val currentRoute = if (s.validRoute) s.route else null
+        val sortedOffers =
+            remember(offersState.items, currentFare, currentRoute, s.bus?.CompanyName) {
+                offersState.items.sortedWith(
+                    compareByDescending<Offer> {
+                        it.ineligibilityReason(currentFare, currentRoute, s.bus?.CompanyName) == null
+                    }.thenByDescending { it.estimateSavings(currentFare) ?: 0.0 }
+                )
+            }
         ModalBottomSheet(
             onDismissRequest = { showOffersSheet = false },
             containerColor = colors.surface,
             sheetState = rememberExpandedSheetState(),
         ) {
             Column(
-                Modifier.fillMaxHeight(0.75f).padding(horizontal = gap).padding(bottom = 20.dp),
+                Modifier.fillMaxHeight(0.78f).padding(horizontal = gap).padding(bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 SheetHeading("Available offers") { showOffersSheet = false }
+                Note("Showing eligibility for booking fare ${currentFare.rupees()}")
                 Column(
                     Modifier.weight(1f).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (offersState.loading && offersState.items.isEmpty()) {
+                    if (offersState.loading && sortedOffers.isEmpty()) {
                         Loading(2)
-                    } else if (offersState.items.isEmpty()) {
+                    } else if (sortedOffers.isEmpty()) {
                         Note("No active coupon offers available right now.")
                     } else {
-                        offersState.items.forEach { offer ->
-                            Surface(
-                                shape = curves,
-                                color = colors.surface,
-                                border = BorderStroke(1.dp, colors.outlineVariant),
-                            ) {
-                                Row(
-                                    Modifier.fillMaxWidth().padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        StatusPill(offer.code, colors.primaryContainer, colors.primary)
-                                        Text(offer.title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                        Note(offer.subtitle)
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            showOffersSheet = false
-                                            vm.options(coupon = offer.code)
-                                            vm.applyOffer(offer.code)
-                                        }
-                                    ) {
-                                        Text("Apply", fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
+                        sortedOffers.forEach { offer ->
+                            com.worknai.aibus.feature.offers.OfferEligibilityRow(
+                                offer = offer,
+                                fare = currentFare,
+                                route = currentRoute,
+                                operatorName = s.bus?.CompanyName,
+                                applied =
+                                    s.discount != null &&
+                                        s.coupon.equals(offer.code, ignoreCase = true),
+                                onTerms = {
+                                    showOffersSheet = false
+                                    offers.openOffer(offer.code)
+                                    vm.go(com.worknai.aibus.feature.Page.OfferDetail)
+                                },
+                                onApply = {
+                                    showOffersSheet = false
+                                    vm.options(coupon = offer.code)
+                                    vm.applyOffer(offer.code)
+                                },
+                            )
                         }
                     }
                 }

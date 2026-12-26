@@ -23,23 +23,17 @@ Reapply the port forwarding after a USB reconnect. The UAT application expects t
 
 Use the release signing and distribution workflow for store builds. Keep payment credentials on the backend.
 
+See the [Cashfree checkout verification report](verification/cashfree/2026-12-26.md) for sandbox results, repeatable checks and release requirements.
 
+## Debugging against the live API
 
+Use this configuration for non-payment checks only. The debug app refuses production checkout.
 
-
-
-
-
-
-
-## run with the live baceknd url :
-
-
-
+```sh
 adb devices
 ./gradlew clean :app:installDebug \
   -PAIBUS_API=https://api.aibus.store/api/v1/ \
   -PAIBUS_USB_UAT=false
 
 adb shell am start -n com.worknai.aibus.debug/com.worknai.aibus.MainActivity
-
+```

@@ -26,18 +26,21 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import kotlinx.coroutines.launch
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.compose.*
-import com.cashfree.pg.api.CFPaymentGatewayService
 import com.cashfree.pg.core.api.callback.CFCheckoutResponseCallback
+import com.cashfree.pg.core.api.callback.CFQRCallback
 import com.cashfree.pg.core.api.utils.CFErrorResponse
 import com.worknai.aibus.domain.*
 import com.worknai.aibus.feature.*
@@ -53,14 +56,40 @@ import java.util.Locale
 @HiltAndroidApp class AiBusApp : Application()
 
 @AndroidEntryPoint
-class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
+class MainActivity : ComponentActivity(), CFCheckoutResponseCallback, CFQRCallback {
     private val offers: OffersViewModel by viewModels()
     private val model: TravelViewModel by viewModels()
 
     private var browserOrder: String? = null
-    private var lastAttemptedPayload: Payment? = null
-    private var lastThemeMode: String = "System"
-    private val webFallbackUsedOrders = mutableSetOf<String>()
+    // Persist only the order identity. Never put a session token in saved state.
+    private var sdkOrder: String? = null
+    private var qrPendingOrder: String? = null
+    private var returnCheck: kotlinx.coroutines.Job? = null
+    private var qrFetchTimeout: kotlinx.coroutines.Job? = null
+
+    override fun onResume() {
+        super.onResume()
+        checkForMissingCallback()
+    }
+
+    override fun onPause() {
+        returnCheck?.cancel()
+        super.onPause()
+    }
+
+    private fun checkForMissingCallback(delayMillis: Long = 1500) {
+        val expected = sdkOrder ?: return
+        returnCheck?.cancel()
+        returnCheck = lifecycleScope.launch {
+            // Give the SDK time to deliver a result or present its own activity.
+            kotlinx.coroutines.delay(delayMillis)
+            if (sdkOrder == expected && lifecycle.currentState == Lifecycle.State.RESUMED) {
+                sdkOrder = null
+                model.paymentResult(expected, interrupted = true)
+            }
+        }
+    }
+
     private val checkoutTab =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val data = result.data
@@ -85,6 +114,7 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
         }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        sdkOrder?.let { outState.putString("sdkOrder", it) }
         browserOrder?.let { outState.putString("browserOrder", it) }
         super.onSaveInstanceState(outState)
     }
@@ -100,27 +130,22 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
         incoming.removeExtra(PaymentReturn.EXTRA_FROM_REDIRECT)
         val order =
             PaymentReturn.sanitizeOrderId(incoming.getStringExtra(PaymentReturn.EXTRA_ORDER_ID))
-                ?: browserOrder
-        browserOrder = null
+                ?: return
+        if (order == sdkOrder) sdkOrder = null
+        if (order == browserOrder) browserOrder = null
         val interrupted = incoming.getBooleanExtra(PaymentReturn.EXTRA_INTERRUPTED, false)
         val errorCode = incoming.getStringExtra(PaymentReturn.EXTRA_ERROR_CODE)
         model.paymentResult(order, interrupted = interrupted, errorCode = errorCode)
     }
 
-    private fun cashfreeService(): CFPaymentGatewayService =
-        runCatching { CFPaymentGatewayService.getInstance() }
-            .getOrElse {
-                CFPaymentGatewayService.initialize(applicationContext)
-                CFPaymentGatewayService.getInstance()
-            }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        sdkOrder = savedInstanceState?.getString("sdkOrder")
         browserOrder = savedInstanceState?.getString("browserOrder")
         handlePaymentRedirectIntent(intent)
         if (BuildConfig.NATIVE_CHECKOUT) {
             try {
-                cashfreeService().setCheckoutCallback(this)
+                CashfreeCheckoutEngine.register(this, this)
             } catch (e: Exception) {
                 android.util.Log.w(
                     "AiBusCheckout",
@@ -131,15 +156,50 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
         enableEdgeToEdge()
         setContent {
             val mode by model.theme.collectAsStateWithLifecycle()
-            lastThemeMode = mode
-            LaunchedEffect(Unit) {
-                val apps = CashfreeCheckoutEngine.installedUpiApps(this@MainActivity)
-                model.setDeviceUpiApps(apps)
-            }
             AiTheme(mode) {
                 Root(model, offers, mode) { payload, method ->
+                    val state = model.state.value
+                    if (sdkOrder != null || browserOrder != null || qrPendingOrder != null ||
+                        state.trip?.status != "PAYMENT_PENDING" || state.resumableId != state.trip.id
+                    ) return@Root
                     try {
-                        lastAttemptedPayload = payload
+                        payload.validateFor(state.trip, BuildConfig.CASHFREE_ENV)
+                        if (method == PaymentMethodRequest.UpiQrCode) {
+                            if (!BuildConfig.NATIVE_CHECKOUT) {
+                                model.fetchBackendQr(state.trip.id, payload)
+                                return@Root
+                            }
+                            qrPendingOrder = payload.gatewayOrderId
+                            val expectedAmt =
+                                payload.amount
+                                    ?: state.trip.totalFare.content.toDoubleOrNull()?.minus(
+                                        state.trip.walletAmount?.content?.toDoubleOrNull() ?: 0.0
+                                    )
+                                    ?: 0.0
+                            model.qrLoadingStarted(
+                                state.trip.id,
+                                payload.gatewayOrderId,
+                                expectedAmt,
+                            )
+                            CashfreeCheckoutEngine.launchQr(
+                                activity = this@MainActivity,
+                                callback = this@MainActivity,
+                                payload = payload,
+                                expectedEnv = BuildConfig.CASHFREE_ENV,
+                            )
+                            qrFetchTimeout?.cancel()
+                            qrFetchTimeout = lifecycleScope.launch {
+                                kotlinx.coroutines.delay(20_000)
+                                if (qrPendingOrder == payload.gatewayOrderId) {
+                                    qrPendingOrder = null
+                                    model.qrFetchFailed(
+                                        payload.gatewayOrderId,
+                                        "Timed out generating UPI QR. Try again or use Cashfree Checkout.",
+                                    )
+                                }
+                            }
+                            return@Root
+                        }
                         if (!BuildConfig.NATIVE_CHECKOUT) {
                             val url = payload.checkoutUrl(BuildConfig.API, BuildConfig.CASHFREE_ENV)
                             browserOrder = payload.gatewayOrderId
@@ -153,74 +213,104 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
                             )
                             return@Root
                         }
+                        sdkOrder = payload.gatewayOrderId
                         CashfreeCheckoutEngine.launch(
                             activity = this@MainActivity,
                             callback = this@MainActivity,
                             payload = payload,
                             method = method,
                             expectedEnv = BuildConfig.CASHFREE_ENV,
-                            fallbackPhone = model.state.value.phone,
                         )
+                        checkForMissingCallback(delayMillis = 15000)
                     } catch (e: Exception) {
+                        sdkOrder = null
                         browserOrder = null
+                        qrPendingOrder = null
+                        qrFetchTimeout?.cancel()
                         android.util.Log.w(
                             "AiBusCheckout",
                             "Launch failed: ${e.javaClass.simpleName}",
                         )
-                        model.paymentLaunchFailed(
-                            payload.gatewayOrderId,
-                            if (payload.sdkPayload.environment != BuildConfig.CASHFREE_ENV)
-                                "This payment belongs to a different environment. Check your build and server."
-                            else if (e is android.content.ActivityNotFoundException)
-                                "Requested payment app is unavailable. Try another payment option or Cashfree Checkout."
-                            else e.message?.takeIf { it.isNotBlank() },
-                        )
+                        if (method == PaymentMethodRequest.UpiQrCode) {
+                            model.qrFetchFailed(
+                                payload.gatewayOrderId,
+                                if (payload.sdkPayload.environment != BuildConfig.CASHFREE_ENV)
+                                    "This payment belongs to a different environment. Check your build and server."
+                                else e.message,
+                            )
+                        } else {
+                            model.paymentLaunchFailed(
+                                payload.gatewayOrderId,
+                                if (payload.sdkPayload.environment != BuildConfig.CASHFREE_ENV)
+                                    "This payment belongs to a different environment. Check your build and server."
+                                else if (e is android.content.ActivityNotFoundException)
+                                    "Requested payment app is unavailable. Try another payment option or Cashfree Checkout."
+                                else null,
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    override fun onPaymentVerify(orderID: String?) =
-        model.paymentResult(orderID, interrupted = false)
+    override fun onDestroy() {
+        qrFetchTimeout?.cancel()
+        super.onDestroy()
+    }
+
+    override fun onQRFetched(base64Icon: String) {
+        runOnUiThread {
+            qrFetchTimeout?.cancel()
+            val activeQr = qrPendingOrder ?: return@runOnUiThread
+            qrPendingOrder = null
+            if (isDestroyed || isFinishing) return@runOnUiThread
+            if (base64Icon.isBlank()) {
+                model.qrFetchFailed(activeQr, "Cashfree returned an empty QR code.")
+                return@runOnUiThread
+            }
+            model.onQrReady(activeQr, base64Icon)
+        }
+    }
+
+    override fun onPaymentVerify(orderID: String?) {
+        runOnUiThread {
+            if (qrPendingOrder != null && (orderID.isNullOrBlank() || orderID.trim() == qrPendingOrder)) {
+                val activeQr = qrPendingOrder
+                qrFetchTimeout?.cancel()
+                qrPendingOrder = null
+                if (activeQr != null) {
+                    model.paymentResult(activeQr, false, null, null)
+                }
+                return@runOnUiThread
+            }
+            finishCheckout(orderID, null, false)
+        }
+    }
 
     override fun onPaymentFailure(error: CFErrorResponse?, orderID: String?) {
-        val msg = error?.message
-        val untrustedInstallSource =
-            msg?.contains("trusted source", ignoreCase = true) == true ||
-                msg?.contains("whitelisted app store", ignoreCase = true) == true ||
-                msg?.contains("play store", ignoreCase = true) == true
-        val payload = lastAttemptedPayload
-        val resolvedOrderId = orderID ?: payload?.gatewayOrderId
-        if (
-            untrustedInstallSource &&
-                payload != null &&
-                resolvedOrderId != null &&
-                resolvedOrderId == payload.gatewayOrderId &&
-                webFallbackUsedOrders.add(resolvedOrderId)
-        ) {
-            val url =
-                runCatching { payload.checkoutUrl(BuildConfig.API, BuildConfig.CASHFREE_ENV) }
-                    .getOrNull()
-            if (url != null) {
-                browserOrder = resolvedOrderId
-                checkoutTab.launch(
-                    PaymentCheckoutActivity.createIntent(
-                        this@MainActivity,
-                        url,
-                        resolvedOrderId,
-                        lastThemeMode,
-                    )
-                )
-                return
+        runOnUiThread {
+            if (isDestroyed || isFinishing) return@runOnUiThread
+            val activeQr = qrPendingOrder
+            if (activeQr != null && (orderID.isNullOrBlank() || orderID.trim() == activeQr)) {
+                qrFetchTimeout?.cancel()
+                qrPendingOrder = null
+                model.qrFetchFailed(activeQr, error?.message, error?.code)
+                return@runOnUiThread
             }
+            finishCheckout(orderID, error, true)
         }
-        model.paymentResult(
-            orderId = orderID,
-            interrupted = true,
-            errorMessage = error?.message,
-            errorCode = error?.code,
-        )
+    }
+
+    private fun finishCheckout(orderID: String?, error: CFErrorResponse?, interrupted: Boolean) {
+        runOnUiThread {
+            if (isDestroyed || isFinishing) return@runOnUiThread
+            val active = sdkOrder ?: return@runOnUiThread
+            if (!orderID.isNullOrBlank() && orderID.trim() != active) return@runOnUiThread
+            sdkOrder = null
+            returnCheck?.cancel()
+            model.paymentResult(active, interrupted, error?.message, error?.code)
+        }
     }
 }
 
@@ -253,6 +343,10 @@ private fun Root(
                 nav.navigate(Page.Trips.name) { popUpTo(Page.Home.name) }
             }
             vm.history()
+        } else if (restored == Page.OfferDetail.name && offers.detailState.value.code == null) {
+            if (!nav.popBackStack(Page.OffersCatalog.name, false)) {
+                nav.navigate(Page.Offers.name) { popUpTo(Page.Home.name) }
+            }
         } else {
             vm.restoreRoute(restored)
         }
@@ -284,6 +378,7 @@ private fun Root(
     }
     LaunchedEffect(page, s.signed, isOnline) {
         if (page == Page.Home && s.signed && isOnline) vm.refreshBalance()
+        if (page == Page.Offers && isOnline) offers.loadSummary(s.signed)
     }
     val watched =
         s.trip?.takeIf { page == Page.Ticket && isOnline && (it.needsUpdates || s.uncertain) }
@@ -344,8 +439,8 @@ private fun Root(
             if (page in listOf(Page.Origin, Page.Destination)) colors.surface
             else colors.background,
         topBar = {
-            if (page == Page.Review) {
-                // Dedicated RedBus-style payment header rendered inside PaymentsScreen
+            if (page == Page.Review || page == Page.Offers) {
+                // Dedicated RedBus-style immersive header rendered inside screen
             } else {
             Surface(
                 color = if (page == Page.Home) extras.headerTop else colors.surface,
@@ -407,16 +502,53 @@ private fun Root(
                                     )
                                 }
                                 if (page == Page.Ticket && s.trip != null) {
-                                    Note(s.trip!!.bookingNumber)
+                                    val tripRef =
+                                        s.trip!!.providerTicketNo?.let { "Ticket #$it" }
+                                            ?: s.trip!!.bookingNumber
+                                    Note(tripRef)
                                 }
                             }
 
                             if (page == Page.Ticket) {
+                                val ticketContext = LocalContext.current
+                                val ticketShareScope = rememberCoroutineScope()
                                 IconButton({ vm.go(Page.Help) }) {
                                     Icon(
                                         Icons.AutoMirrored.Outlined.HelpOutline,
                                         "Booking support",
                                     )
+                                }
+                                val currentTrip = s.trip
+                                if (currentTrip != null && !currentTrip.missingCodes && !s.cached) {
+                                    IconButton(
+                                        onClick = {
+                                            ticketShareScope.launch {
+                                                try {
+                                                    shareTicketForTrip(ticketContext, vm, currentTrip)
+                                                } catch (c: kotlinx.coroutines.CancellationException) {
+                                                    throw c
+                                                } catch (_: Exception) {
+                                                    android.widget.Toast.makeText(
+                                                        ticketContext,
+                                                        "Unable to share ticket PDF right now.",
+                                                        android.widget.Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                            }
+                                        },
+                                        enabled = !s.busy,
+                                    ) {
+                                        Icon(Icons.Outlined.Share, "Share ticket")
+                                    }
+                                }
+                            }
+                            if (page == Page.OffersCatalog) {
+                                val catalogState by offers.state.collectAsStateWithLifecycle()
+                                IconButton(
+                                    onClick = { offers.load(more = false, refreshing = true) },
+                                    enabled = !catalogState.loading && !catalogState.refreshing,
+                                ) {
+                                    Icon(Icons.Outlined.Refresh, "Refresh offers")
                                 }
                             }
                             if (page == Page.Home) {
@@ -732,19 +864,45 @@ private fun Root(
                         Box(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
                             when (p) {
                                 Page.Home -> Home(s, vm, offers)
-                                Page.PickOffer,
-                                Page.Offers ->
-                                    Offers(offers, p == Page.PickOffer) { code ->
-                                        if (p == Page.PickOffer) {
-                                            if (
-                                                nav.currentBackStackEntry?.destination?.route ==
-                                                    Page.PickOffer.name
-                                            ) {
+                                Page.Offers -> OffersHubScreen(s, vm, offers)
+                                Page.OffersCatalog ->
+                                    OffersCatalogScreen(offers) { code ->
+                                        offers.openOffer(code)
+                                        vm.go(Page.OfferDetail)
+                                    }
+                                Page.OfferDetail -> {
+                                    val prevRoute = nav.previousBackStackEntry?.destination?.route
+                                    val fromCheckout =
+                                        prevRoute == Page.PickOffer.name || prevRoute == Page.Review.name
+                                    OfferDetailScreen(offers, picking = fromCheckout) { code ->
+                                        if (fromCheckout) {
+                                            if (prevRoute == Page.PickOffer.name) {
+                                                nav.popBackStack(Page.Review.name, false)
+                                            } else {
                                                 nav.popBackStack()
                                             }
                                             vm.applyOffer(code)
-                                        } else vm.prefer(code)
+                                        } else {
+                                            vm.prefer(code)
+                                        }
                                     }
+                                }
+                                Page.PickOffer ->
+                                    OfferPickScreen(
+                                        s = s,
+                                        vm = vm,
+                                        model = offers,
+                                        onOpenTerms = { code ->
+                                            offers.openOffer(code)
+                                            vm.go(Page.OfferDetail)
+                                        },
+                                        onPicked = { code ->
+                                            if (nav.currentBackStackEntry?.destination?.route == Page.PickOffer.name) {
+                                                nav.popBackStack()
+                                            }
+                                            vm.applyOffer(code)
+                                        },
+                                    )
                                 Page.Origin,
                                 Page.Destination -> Cities(s, vm, p == Page.Origin) { back() }
                                 Page.Results -> ResultsScreen(s, vm)

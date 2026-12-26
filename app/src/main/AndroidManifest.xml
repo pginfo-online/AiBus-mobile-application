@@ -15,6 +15,10 @@
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="gpay" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
             <data android:scheme="phonepe" />
         </intent>
         <intent>
@@ -92,30 +96,37 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="aibus" android:host="payment" android:pathPrefix="/complete" />
-                <data android:scheme="aibus" android:host="payment" android:pathPrefix="/result" />
+                <data android:scheme="aibus" />
+                <data android:host="payment" />
+                <data android:pathPrefix="/complete" />
+                <data android:pathPrefix="/result" />
             </intent-filter>
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="aibus.in" android:pathPrefix="/payment/complete" />
-                <data android:scheme="https" android:host="aibus.in" android:pathPrefix="/payment-result" />
-                <data android:scheme="https" android:host="www.aibus.in" android:pathPrefix="/payment/complete" />
-                <data android:scheme="https" android:host="www.aibus.in" android:pathPrefix="/payment-result" />
+                <data android:scheme="https" />
+                <data android:host="aibus.in" />
+                <data android:pathPrefix="/payment/complete" />
+                <data android:pathPrefix="/payment-result" />
+                <data android:host="www.aibus.in" />
             </intent-filter>
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="aibus.shop" android:pathPrefix="/payment-result" />
-                <data android:scheme="https" android:host="aibus.shop" android:pathPrefix="/payment/complete" />
+                <data android:scheme="https" />
+                <data android:host="aibus.shop" />
+                <data android:pathPrefix="/payment-result" />
+                <data android:pathPrefix="/payment/complete" />
             </intent-filter>
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="api.aibus.store" android:pathPrefix="/api/v1/payments/redirect" />
+                <data android:scheme="https" />
+                <data android:host="api.aibus.store" />
+                <data android:pathPrefix="/api/v1/payments/redirect" />
             </intent-filter>
         </activity>
     </application>

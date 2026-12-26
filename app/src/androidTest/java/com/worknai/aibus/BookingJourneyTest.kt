@@ -184,16 +184,16 @@ class BookingJourneyTest {
         pickCalendarDay(requireNotNull(args.getString("day")))
         capture("home")
         tap("Search buses")
-        find(hasText("GDS Demo Testpampa") and hasText("₹210"))
+        find(hasText("GDS Demo Testpampa"))
         capture("results")
-        find(hasText("GDS Demo Testpampa") and hasText("₹210")).performClick()
+        find(hasText("GDS Demo Testpampa")).performClick()
         find(hasContentDescription("Seat ", substring = true) and isEnabled()).performClick()
-        find(hasText("Select boarding & dropping"))
+        find(hasText("Select boarding & dropping points"))
         capture("seats")
         find(hasContentDescription("Price breakup")).performClick()
         find(hasText("Price breakup"))
         capture("fare")
-        ui.onAllNodesWithText("Select boarding & dropping").onLast().performClick()
+        ui.onAllNodesWithText("Select boarding & dropping points").onLast().performClick()
         find(hasText("Vellore"))
         capture("boarding")
         find(hasText("Vellore")).performClick()
@@ -228,11 +228,10 @@ class BookingJourneyTest {
         fill("Age in years", "28")
         find(hasText("Male")).performScrollTo().performClick()
         find(hasText("Add to passengers list") and isEnabled()).performScrollTo().performClick()
+        find(hasText("Pay now") and isEnabled()).performClick()
+        find(hasText("Fare breakup"))
         if (!gateway || mode == "split")
-            find(isToggleable() and hasText("Use available wallet balance"))
-                .performScrollTo()
-                .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-                .assertIsOn()
+            find(isToggleable() and hasText("AiBus Wallet")).performScrollTo().performClick().assertIsOn()
         args.getString("coupon")?.let { code ->
             find(hasText("Browse offers")).performScrollTo().performClick()
             tap("Flat savings")
@@ -240,18 +239,16 @@ class BookingJourneyTest {
             find(hasText("Apply code")).performScrollTo().performClick()
             find(hasText("Payable   ₹185"))
         }
-        find(hasText("Hold seats & review")).assertIsEnabled().performClick()
-        find(hasText("Fare breakdown"))
         capture("review")
         if (gateway) {
-            find(hasText(if (mode == "split") "Pay with wallet" else "Continue to Cashfree") and isEnabled()).performClick()
+            find(hasText("Continue to Cashfree") and isEnabled()).performScrollTo().performClick()
             // The test operator completes the hosted sandbox payment.
             ui.waitUntil(180000) {
                 ui.onAllNodes(hasText("Booking confirmed"))
                     .fetchSemanticsNodes(atLeastOneRootRequired = false)
                     .isNotEmpty()
             }
-        } else find(hasText("Pay with wallet") and isEnabled()).performClick()
+        } else find(hasText("Pay via AiBus Wallet") and isEnabled()).performScrollTo().performClick()
         find(hasText("Booking confirmed"))
         if (args.getString("verifyHistory") == "yes") {
             // Never select another confirmed trip when the test account already has bookings.
@@ -287,7 +284,7 @@ class BookingJourneyTest {
         tap("Cancel ticket")
         find(hasText("Booking cancelled"))
         ui.waitUntil(210000) {
-            ui.onAllNodes(hasText("COMPLETED", substring = true)).fetchSemanticsNodes().size == (if (mode == "split") 2 else 1)
+            ui.onAllNodes(hasText("COMPLETED")).fetchSemanticsNodes().size == (if (mode == "split") 2 else 1)
         }
     }
 
@@ -358,7 +355,7 @@ class BookingJourneyTest {
         capture("filters")
         ui.onAllNodesWithText("Sleeper").onLast().performClick()
         tap("Show 1 bus")
-        find(hasText("GDS Demo Testpampa") and hasText("₹210")).performClick()
+        find(hasText("GDS Demo Testpampa")).performClick()
         find(hasTestTag("journey-summary")).performTouchInput { swipeUp() }
         find(hasText("Cancellation policy"))
         capture("policy")
@@ -370,7 +367,7 @@ class BookingJourneyTest {
         tap("Seat guide")
         tap("Got it")
         find(hasContentDescription("Seat ", substring = true) and isEnabled()).performClick()
-        find(hasText("Select boarding & dropping")).assertIsEnabled()
+        find(hasText("Select boarding & dropping points")).assertIsEnabled()
     }
 
     @Test

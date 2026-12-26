@@ -48,7 +48,8 @@ internal constructor(
             .addInterceptor { chain ->
                 val req = chain.request()
                 val builder = req.newBuilder().header("X-Request-ID", UUID.randomUUID().toString())
-                if (req.url.encodedPath.endsWith("/bookings/checkout-session"))
+                if (req.url.encodedPath.endsWith("/bookings/checkout-session") ||
+                    req.url.encodedPath.contains("/payments/"))
                     builder.header("X-Cashfree-Environment", BuildConfig.CASHFREE_ENV)
                 if (!req.url.encodedPath.contains("/auth/"))
                     synchronized(refreshLock) {
@@ -233,7 +234,19 @@ internal constructor(
         previous?.let { api.logout(mapOf("refreshToken" to it.refreshToken)) }
     }
 
-    suspend fun offers(page: Int = 1, type: String? = null) = read { api.offers(page, type) }
+    suspend fun offers(
+        page: Int = 1,
+        type: String? = null,
+        q: String? = null,
+        sort: String? = null,
+    ) = read { api.offers(page, type, q?.trim()?.takeIf { it.isNotEmpty() }, sort) }
+
+    suspend fun offersSummary(): OffersSummary =
+        try {
+            read { api.offersSummary().value() }
+        } catch (e: HttpException) {
+            if (e.code() in listOf(401, 404)) OffersSummary() else throw e
+        }
 
     suspend fun offer(code: String) = read { api.offer(code).value() }
 
@@ -446,12 +459,10 @@ internal constructor(
                 "guest",
                 json.encodeToString((listOf(result.booking.id) + guestIds()).distinct()),
             )
-        result.paymentIntent?.let {
-            check(it.gateway == "CASHFREE" && it.gatewayOrderId == it.merchantTxnId)
-            storage.write(
-                pendingKey,
-                json.encodeToString(Pending(result.booking.id, it.merchantTxnId, it.gatewayOrderId)),
-            )
+        if (result.booking.status == "PAYMENT_PENDING") {
+            val intent = checkNotNull(result.paymentIntent)
+            intent.validateFor(result.booking, BuildConfig.CASHFREE_ENV)
+            rememberOrder(result.booking.id, intent)
         }
         storage.write(holdKey, null)
         return result
@@ -480,6 +491,25 @@ internal constructor(
             runCatching { json.decodeFromString<Pending>(raw) }.getOrNull()
         }
 
+    private fun rememberOrder(bookingId: String, intent: Payment) {
+        storage.write(
+            pendingKey,
+            json.encodeToString(Pending(bookingId, intent.merchantTxnId, intent.gatewayOrderId)),
+        )
+    }
+
+    // A hold can survive a transport error before the gateway order was persisted.
+    suspend fun startHeldPayment(booking: Trip): Payment {
+        check(booking.status == "HELD" && booking.payments.isEmpty())
+        val intent = api.startPayment(
+            UUID.randomUUID().toString(),
+            mapOf("bookingId" to booking.id, "gateway" to "CASHFREE"),
+        ).value()
+        intent.validatedSession(BuildConfig.CASHFREE_ENV)
+        rememberOrder(booking.id, intent)
+        return intent
+    }
+
     suspend fun resume(p: Pending): Payment {
         check(p == pending())
         val intent = api.resume(Verification(p.bookingId, p.merchantTxnId, p.orderId)).value()
@@ -491,12 +521,27 @@ internal constructor(
         return intent
     }
 
+    suspend fun createDynamicQr(
+        bookingId: String,
+        merchantTxnId: String,
+        gatewayOrderId: String,
+    ): DynamicQrResponse {
+        val body = buildJsonObject {
+            put("kind", "booking")
+            put("bookingId", bookingId)
+            put("merchantTxnId", merchantTxnId)
+            put("gatewayOrderId", gatewayOrderId)
+            put("clientDevice", "mobile")
+            put("clientOs", "Android")
+        }
+        return api.createDynamicQr(body).value()
+    }
+
     suspend fun paymentOptions(
         amount: Double?,
-        paymentSessionId: String? = null,
         bookingId: String? = null,
     ): PaymentOptionsResult = read {
-        api.paymentOptions(amount, paymentSessionId, bookingId).value()
+        api.paymentOptions(amount, bookingId).value()
     }
 
     suspend fun verify(
@@ -517,8 +562,8 @@ internal constructor(
                 trip.payments.singleOrNull { it.gateway == "CASHFREE" && it.status == "PENDING" }
             if (
                 order != null &&
-                    !order.gatewayOrderId.isNullOrBlank() &&
-                    order.merchantTxnId.isNotBlank()
+                    order.gatewayOrderId == order.merchantTxnId &&
+                    PaymentReturn.ORDER_ID_REGEX.matches(order.merchantTxnId)
             ) {
                 storage.write(
                     pendingKey,
@@ -560,21 +605,41 @@ internal constructor(
         )
     }
 
-    suspend fun history(cursor: String?, filter: TripFilter): History {
-        val result = fetchHistory(cursor, filter)
+    suspend fun history(cursor: String?, filter: TripFilter, q: String? = null): History {
+        val result = fetchHistory(cursor, filter, q)
         currentCoroutineContext().ensureActive()
         // A complete snapshot replaces only its own section. A page cannot prove absence.
-        val previous = cachedTrips()
-        val retained =
-            if (cursor == null && result.nextCursor == null)
-                previous.filterNot { filter.accepts(it) }
-            else previous
-        cache(result.items + retained)
+        if (q.isNullOrBlank()) {
+            val previous = cachedTrips()
+            val retained =
+                if (cursor == null && result.nextCursor == null)
+                    previous.filterNot { filter.accepts(it) }
+                else previous
+            cache(result.items + retained)
+        }
         return result
     }
 
-    private suspend fun fetchHistory(cursor: String?, filter: TripFilter): History {
-        if (signedIn) return read { api.history(cursor, filter.query).value() }
+    private suspend fun fetchHistory(cursor: String?, filter: TripFilter, q: String? = null): History {
+        val cleanQuery = q?.trim()?.takeIf { it.isNotEmpty() }
+        if (signedIn) {
+            return try {
+                read { api.history(cursor, filter.query, q = cleanQuery).value() }
+            } catch (e: HttpException) {
+                // Fallback gracefully if talking to an older deployment without COMPLETED/FAILED/q params
+                if (e.code() == 400 && (filter in listOf(TripFilter.Completed, TripFilter.Failed) || cleanQuery != null)) {
+                    val fallbackFilter = if (filter in listOf(TripFilter.Completed, TripFilter.Failed)) TripFilter.Past.query else filter.query
+                    val base = read { api.history(cursor, fallbackFilter).value() }
+                    base.copy(
+                        items =
+                            base.items.filter { trip ->
+                                filter.accepts(trip) &&
+                                    (cleanQuery == null || trip.matchesSearch(cleanQuery))
+                            }
+                    )
+                } else throw e
+            }
+        }
         val ids = guestIds()
         var next = (cursor?.toIntOrNull() ?: 0).coerceIn(0, ids.size)
         val matches = mutableListOf<Trip>()
@@ -594,12 +659,23 @@ internal constructor(
                         }
                     }.awaitAll()
                 }
-                matches += trips.filterNotNull().filter { filter.accepts(it) }
+                matches +=
+                    trips.filterNotNull().filter {
+                        filter.accepts(it) && (cleanQuery == null || it.matchesSearch(cleanQuery))
+                    }
             }
             next += page.size
         } while (matches.isEmpty() && next < ids.size)
         return History(matches, next.takeIf { it < ids.size }?.toString())
     }
+
+    private fun Trip.matchesSearch(q: String): Boolean =
+        bookingNumber.contains(q, ignoreCase = true) ||
+            fromCityName.contains(q, ignoreCase = true) ||
+            toCityName.contains(q, ignoreCase = true) ||
+            operatorName.contains(q, ignoreCase = true) ||
+            (providerTicketNo?.contains(q, ignoreCase = true) == true) ||
+            (providerPnrNo?.contains(q, ignoreCase = true) == true)
 
     suspend fun quote(id: String) = read { api.quote(id).value() }
 

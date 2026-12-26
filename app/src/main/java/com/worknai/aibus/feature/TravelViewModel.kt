@@ -26,6 +26,8 @@ enum class Page(val title: String) {
     Review("Payment Options"),
     Trips("Bookings"),
     Offers("Offers"),
+    OffersCatalog("Offers"),
+    OfferDetail("Offers"),
     PickOffer("Choose offer"),
     Ticket("Ticket details"),
     Personal("Personal information"),
@@ -92,6 +94,7 @@ data class State(
     val walletLoading: Boolean = false,
     val trips: List<Trip> = emptyList(),
     val tripsLoading: Boolean = false,
+    val tripsQuery: String = "",
     val cursor: String? = null,
     val trip: Trip? = null,
     val quote: Quote? = null,
@@ -110,8 +113,7 @@ data class State(
     val gstNumber: String = "",
     val gstCompany: String = "",
     val paymentOptions: PaymentOptionsResult? = null,
-    val paymentOptionsLoading: Boolean = false,
-    val deviceUpiApps: List<DeviceUpiApp> = emptyList(),
+    val upiQr: ActiveUpiQrState? = null,
 ) {
     val walletBalanceNumeric: Double
         get() = walletInfo?.walletBalance ?: balance?.toDoubleOrNull() ?: 0.0
@@ -535,25 +537,18 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
             )
         }
 
-    fun setDeviceUpiApps(apps: List<DeviceUpiApp>) = change { copy(deviceUpiApps = apps) }
-
-    fun loadPaymentOptions(
-        amount: Double? = s.fareBreakdown.finalPayable.takeIf { it >= 1.0 } ?: s.hold?.totalFare,
-        paymentSessionId: String? = null,
-        bookingId: String? = null,
-    ) {
-        if (s.paymentOptionsLoading) return
-        viewModelScope.launch(Dispatchers.IO) {
-            change { copy(paymentOptionsLoading = true) }
-            try {
-                val options = repo.paymentOptions(amount, paymentSessionId, bookingId)
-                ensureActive()
+    suspend fun loadPaymentOptions(amount: Double) {
+        change { copy(paymentOptions = null) }
+        if (amount < 1.0) return
+        try {
+            delay(250)
+            val options = repo.paymentOptions(amount)
+            currentCoroutineContext().ensureActive()
+            if (options.environment == BuildConfig.CASHFREE_ENV && options.gateway == "CASHFREE")
                 change { copy(paymentOptions = options) }
-            } catch (_: Exception) {
-                // Non-fatal: fallback UI uses local device UPI apps + Cashfree SDK
-            } finally {
-                change { copy(paymentOptionsLoading = false) }
-            }
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            // The SDK still offers hosted checkout when discovery is unavailable.
         }
     }
 
@@ -568,7 +563,36 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
 
     fun prefer(code: String) {
         change { copy(preferredCode = code, coupon = code, discount = null) }
-        go(Page.Home)
+        leave()
+        open(Page.Home, reset = true)
+    }
+
+    fun applyOfferAndSearch(route: Route, code: String? = null) {
+        saved["date"] = route.date
+        change {
+            copy(
+                from = route.from,
+                to = route.to,
+                date = runCatching { LocalDate.parse(route.date) }.getOrDefault(date),
+                preferredCode = code ?: preferredCode,
+                coupon = code ?: coupon,
+                discount = null,
+            )
+        }
+        search(navigate = true)
+    }
+
+    fun bookDealBus(route: Route, bus: Bus, code: String? = null) {
+        saved["date"] = route.date
+        change {
+            copy(
+                from = route.from,
+                to = route.to,
+                date = runCatching { LocalDate.parse(route.date) }.getOrDefault(date),
+                preferredCode = code ?: preferredCode,
+            )
+        }
+        chart(bus, navigate = true)
     }
 
     fun applyOffer(code: String = s.coupon) {
@@ -629,7 +653,6 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                 copy(hold = h, discount = discount?.takeIf { it.originalFare == h.totalFare })
             }
             open(Page.Review)
-            loadPaymentOptions(h.totalFare)
             if (s.signed && s.walletInfo == null) loadWallet()
             if (s.coupon.isNotBlank() && s.discount == null) {
                 applyOffer(s.coupon)
@@ -660,7 +683,6 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
             held = null
             historyJob?.cancel()
             historyGeneration++
-            val resolvedOptions = result.paymentIntent?.paymentOptions ?: s.paymentOptions
             change {
                 copy(
                     trip = result.booking,
@@ -668,7 +690,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                         result.booking.id.takeIf {
                             result.paymentIntent != null && result.booking.status == "PAYMENT_PENDING"
                         },
-                    paymentOptions = resolvedOptions,
+                    paymentOptions = null,
                     preferredCode = "",
                     coupon = "",
                     discount = null,
@@ -682,21 +704,183 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                 )
             }
             open(Page.Ticket, true)
-            if (result.booking.status in listOf("HELD", "PAYMENT_PENDING"))
+            if (result.booking.status == "PAYMENT_PENDING")
                 result.paymentIntent?.let { events.send(Effect.Pay(it, method)) }
         }
     }
 
+    fun startHeldPayment(method: PaymentMethodRequest = PaymentMethodRequest.AllCashfreeCheckout) {
+        val current = s.trip ?: return
+        if (s.busy || s.cached || current.status != "HELD" || current.payments.isNotEmpty()) return
+        runTask(write = true) {
+            val fresh = repo.trip(current.id)
+            changeTrip(fresh)
+            if (fresh.status != "HELD" || fresh.payments.isNotEmpty()) return@runTask
+            val order = repo.startHeldPayment(fresh)
+            val updated = repo.trip(current.id)
+            changeTrip(updated)
+            if (updated.status == "PAYMENT_PENDING") {
+                order.validateFor(updated, BuildConfig.CASHFREE_ENV)
+                events.send(Effect.Pay(order, method))
+            }
+        }
+    }
+
+    fun qrLoadingStarted(bookingId: String, orderId: String, amount: Double) {
+        change {
+            copy(
+                upiQr =
+                    ActiveUpiQrState(
+                        bookingId = bookingId,
+                        orderId = orderId,
+                        amount = amount,
+                        loading = true,
+                    )
+            )
+        }
+    }
+
+    fun onQrReady(orderId: String, base64Qr: String) {
+        val targetBookingId = s.upiQr?.bookingId ?: s.trip?.id ?: return
+        val amount =
+            s.upiQr?.amount
+                ?: s.trip?.totalFare?.content?.toDoubleOrNull()?.let {
+                    it - (s.trip?.walletAmount?.content?.toDoubleOrNull() ?: 0.0)
+                }
+                ?: return
+        change {
+            copy(
+                upiQr =
+                    ActiveUpiQrState(
+                        bookingId = targetBookingId,
+                        orderId = orderId,
+                        amount = amount,
+                        qrData = base64Qr,
+                        loading = false,
+                        error = null,
+                    )
+            )
+        }
+    }
+
+    fun qrFetchFailed(orderId: String, errorMessage: String? = null, errorCode: String? = null) {
+        val targetBookingId = s.upiQr?.bookingId ?: s.trip?.id ?: return
+        val amount = s.upiQr?.amount ?: s.trip?.totalFare?.content?.toDoubleOrNull() ?: 0.0
+        val cleanMsg =
+            when {
+                errorMessage?.contains("trusted source", ignoreCase = true) == true ||
+                    errorMessage?.contains("play store", ignoreCase = true) == true ->
+                    "Cashfree requires Play Store verification for SDK QR. Use Cashfree Checkout or server QR retry."
+                !errorMessage.isNullOrBlank() && errorMessage.length <= 160 -> errorMessage.trim()
+                !errorCode.isNullOrBlank() -> "UPI QR unavailable ($errorCode). Try Cashfree Checkout."
+                else -> "Could not load UPI QR code. Try Cashfree Checkout."
+            }
+        change {
+            copy(
+                upiQr =
+                    ActiveUpiQrState(
+                        bookingId = targetBookingId,
+                        orderId = orderId,
+                        amount = amount,
+                        loading = false,
+                        error = cleanMsg,
+                    )
+            )
+        }
+    }
+
+    fun fetchBackendQr(bookingId: String, payload: Payment) {
+        val initialAmount = payload.amount ?: 0.0
+        qrLoadingStarted(bookingId, payload.gatewayOrderId, initialAmount)
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val res = repo.createDynamicQr(bookingId, payload.merchantTxnId, payload.gatewayOrderId)
+                change {
+                    if (upiQr?.orderId != payload.gatewayOrderId) this
+                    else
+                        copy(
+                            upiQr =
+                                ActiveUpiQrState(
+                                    bookingId = bookingId,
+                                    orderId = res.gatewayOrderId,
+                                    amount = res.amount,
+                                    qrData = res.qrCode,
+                                    expiresAt = res.expiresAt,
+                                    loading = false,
+                                )
+                        )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                qrFetchFailed(payload.gatewayOrderId, errorText(e, true))
+            }
+        }
+    }
+
+    fun dismissQr() {
+        val active = s.upiQr ?: return
+        change { copy(upiQr = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+        try {
+            repo.verify(active.bookingId)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Exception) {
+            // Best-effort verify before fetching fresh booking state on sheet dismiss.
+        }
+        val latest = runCatching { repo.trip(active.bookingId) }.getOrNull() ?: return@launch
+            if (s.trip?.id == active.bookingId) changeTrip(latest)
+        }
+    }
+
+    fun verifyQrNow() {
+        val active = s.upiQr ?: return
+        runTask(write = true) {
+            repo.verify(active.bookingId)
+            val latest = repo.trip(active.bookingId)
+            changeTrip(latest)
+            if (latest.status == "PAYMENT_PENDING") {
+                change {
+                    copy(
+                        message = "Waiting for UPI confirmation. If you already paid, check again in a moment."
+                    )
+                }
+            }
+        }
+    }
+
     fun resumePayment(method: PaymentMethodRequest = PaymentMethodRequest.AllCashfreeCheckout) =
-        runTask(true) {
+        runTask(write = true) {
             val p = repo.pending()?.takeIf { it.bookingId == s.trip?.id } ?: return@runTask
             repo.verify(p.bookingId)
             val latest = repo.trip(p.bookingId)
             changeTrip(latest)
-            if (latest.status == "PAYMENT_PENDING") {
-                val order = repo.resume(p)
-                order.paymentOptions?.let { opts -> change { copy(paymentOptions = opts) } }
-                events.send(Effect.Pay(order, method))
+            if (latest.status == "PAYMENT_PENDING" && s.resumableId == latest.id) {
+                try {
+                    val order = repo.resume(p)
+                    order.validateFor(latest, BuildConfig.CASHFREE_ENV)
+                    events.send(Effect.Pay(order, method))
+                } catch (e: HttpException) {
+                    if (e.code() == 409 && method == PaymentMethodRequest.UpiQrCode) {
+                        val qr = repo.createDynamicQr(p.bookingId, p.merchantTxnId, p.orderId)
+                        change {
+                            copy(
+                                upiQr =
+                                    ActiveUpiQrState(
+                                        bookingId = p.bookingId,
+                                        orderId = qr.gatewayOrderId,
+                                        amount = qr.amount,
+                                        qrData = qr.qrCode,
+                                        expiresAt = qr.expiresAt,
+                                        loading = false,
+                                    )
+                            )
+                        }
+                    } else {
+                        throw e
+                    }
+                }
             }
         }
 
@@ -796,17 +980,16 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
     fun paymentLaunchFailed(orderId: String, reason: String?) {
         viewModelScope.launch(Dispatchers.IO) {
             initJob.join()
-            val pending = repo.pending()?.takeIf { it.orderId == orderId }
-            val id = pending?.bookingId ?: s.trip?.id
+            val pending = repo.pending()?.takeIf { it.orderId == orderId } ?: return@launch
+            val id = pending.bookingId
             val detail =
                 reason?.trim()?.takeIf { it.isNotBlank() && it.length <= 160 }
                     ?: "Could not open Cashfree checkout. Tap Resume original payment to try again."
-            if (id != null) {
-                runCatching { repo.trip(id) }.getOrNull()?.let { latest ->
-                    if (s.trip == null || s.trip?.id == id) changeTrip(latest)
-                }
-            }
-            change { copy(busy = false, writing = false, message = detail) }
+            val latest = runCatching { repo.trip(id) }.getOrNull()
+            ensureActive()
+            if (s.trip?.id != id) return@launch
+            if (latest != null) changeTrip(latest)
+            change { if (trip?.status == "PAYMENT_PENDING") copy(message = detail) else this }
         }
     }
 
@@ -820,9 +1003,9 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             initJob.join()
-            val cleanOrder = orderId?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanOrder = PaymentReturn.sanitizeOrderId(orderId) ?: return@launch
             val pending =
-                repo.pending()?.takeIf { cleanOrder == null || it.orderId == cleanOrder }
+                repo.pending()?.takeIf { it.orderId == cleanOrder }
                     ?: return@launch
             if (!handlingCallback.compareAndSet(false, true)) return@launch
             try {
@@ -869,7 +1052,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                     when {
                         userDropped -> "Checkout closed before completion. Tap Resume original payment or check status."
                         untrustedInstallSource ->
-                            "Cashfree production blocked this USB/ADB build (not installed from Google Play Store). Install via Play Store or test with a sandbox backend."
+                            "Cashfree could not verify this installation. Update AiBus through Google Play and check payment status."
                         errorCode.equals("payment_failed", ignoreCase = true) ->
                             "Payment attempt failed. Check status before retrying the original order."
                         else -> "Checkout interrupted. Tap Resume original payment or check status."
@@ -1056,10 +1239,21 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
     }
 
     fun refreshTrips() {
-        history(more = false, filter = s.filter, refreshing = true)
+        history(more = false, filter = s.filter, refreshing = true, query = s.tripsQuery)
     }
 
-    fun history(more: Boolean = false, filter: TripFilter = s.filter, refreshing: Boolean = false) {
+    fun searchTrips(query: String) {
+        val cleaned = query.take(80)
+        if (cleaned == s.tripsQuery) return
+        history(more = false, filter = s.filter, refreshing = false, query = cleaned)
+    }
+
+    fun history(
+        more: Boolean = false,
+        filter: TripFilter = s.filter,
+        refreshing: Boolean = false,
+        query: String = s.tripsQuery,
+    ) {
         if (s.writing) return
         if (more && (historyJob?.isActive == true || s.cursor == null)) return
         if (!more) {
@@ -1071,13 +1265,14 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
             copy(
                 tripsLoading = true,
                 refreshingTrips = refreshing,
+                tripsQuery = query,
                 message = null,
             )
         }
         historyJob =
             viewModelScope.launch(Dispatchers.IO) {
                 try {
-                    if (!more && (filter != s.filter || s.trips.isEmpty())) {
+                    if (!more && query.isBlank() && (filter != s.filter || s.trips.isEmpty())) {
                         val cached = repo.cachedTrips().filter { filter.accepts(it) }
                         ensureActive()
                         if (reqGen == historyGeneration) {
@@ -1093,7 +1288,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                     } else if (!more) {
                         change { copy(filter = filter, cursor = null) }
                     }
-                    val result = repo.history(pageCursor, filter)
+                    val result = repo.history(pageCursor, filter, query)
                     ensureActive()
                     if (reqGen == historyGeneration) {
                         change {
@@ -1144,9 +1339,12 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                 resumableId = resumable,
                 cached = !live,
                 quote = null,
+                upiQr =
+                    if (item.status == "PAYMENT_PENDING" && upiQr?.bookingId == item.id) upiQr
+                    else null,
                 uncertain =
                     if (
-                        item.status in
+                        resumable != null || item.status in
                             listOf(
                                 "CONFIRMED",
                                 "CANCELLED",
