@@ -71,4 +71,46 @@ class CashfreeTest {
             intent.copy(sdkPayload = session.copy(environment = "staging")).validatedSession("auto")
         }
     }
+
+    @Test fun paymentOptionsPayloadDecodesAlongsideSdkPayload() {
+        val payload = """{
+            "merchantTxnId":"booking-02",
+            "gatewayOrderId":"booking-02",
+            "gateway":"CASHFREE",
+            "sdkPayload":{"orderId":"booking-02","paymentSessionId":"sess_2","environment":"sandbox"},
+            "paymentOptions":{
+                "gateway":"CASHFREE",
+                "environment":"sandbox",
+                "source":"cashfree_session",
+                "enabledModes":["UPI","CARD","NETBANKING","WALLET","PAY_LATER"],
+                "upi":[{"category":"UPI","code":"gpay","displayName":"Google Pay","nick":"gpay"}],
+                "netbanking":[{"category":"NETBANKING","code":"3003","displayName":"HDFC Bank","nick":"HDFCR"}],
+                "wallets":[{"category":"WALLET","code":"phonepe","displayName":"PhonePe Wallet","nick":"phonepe"}],
+                "payLater":[{"category":"PAY_LATER","code":"lazypay","displayName":"LazyPay","nick":"lazypay"}]
+            }
+        }"""
+        val json = Json { ignoreUnknownKeys = true }
+        val decoded = json.decodeFromString<Payment>(payload)
+        assertEquals("cashfree_session", decoded.paymentOptions?.source)
+        assertEquals("3003", decoded.paymentOptions?.netbanking?.single()?.code)
+        assertEquals("phonepe", decoded.paymentOptions?.wallets?.single()?.nick)
+        assertEquals("lazypay", decoded.paymentOptions?.payLater?.single()?.nick)
+    }
+
+    @Test fun fareBreakdownSeparatesBaseFareAndTaxAccurately() {
+        val s1 = Seat("25", seat_type = 2, seat_status = 1, row = 0, column = 0, deck = 1, total_fare = 2300.55, base_fare = 2191.0)
+        val hold = Hold("hold-1", totalFare = 2300.55, expiresAt = "2030-01-01T10:00:00Z")
+        val breakup =
+            computeFareBreakdown(
+                selected = listOf(s1),
+                hold = hold,
+                discount = null,
+                useWallet = true,
+                walletBalance = 42.0,
+            )
+        assertEquals(2191.0, breakup.baseFare, 0.01)
+        assertEquals(109.55, breakup.taxAmount, 0.01)
+        assertEquals(42.0, breakup.walletApplied, 0.01)
+        assertEquals(2258.55, breakup.finalPayable, 0.01)
+    }
 }

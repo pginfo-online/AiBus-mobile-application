@@ -111,6 +111,13 @@ interface Api {
 
     @POST("payments/resume") suspend fun resume(@Body body: Verification): Envelope<Payment>
 
+    @GET("payments/options")
+    suspend fun paymentOptions(
+        @Query("amount") amount: Double? = null,
+        @Query("paymentSessionId") paymentSessionId: String? = null,
+        @Query("bookingId") bookingId: String? = null,
+    ): Envelope<PaymentOptionsResult>
+
     @POST("payments/verify")
     suspend fun verify(
         @Header("Idempotency-Key") key: String,

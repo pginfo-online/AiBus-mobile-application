@@ -110,5 +110,14 @@ class ModulesTest {
         assertEquals("₹210", 210.0.rupees())
         assertEquals("₹1,200", 1200.0.rupees())
         assertEquals("₹185.5", 185.5.rupees())
+
+        val taxBus = morning.copy(BaseFare = 1791.0, ServiceTax = 89.55, TotalFare = 1880.55)
+        assertEquals(1791.0, taxBus.displayFare, 0.01)
+        assertEquals(89.55, taxBus.taxAmount, 0.01)
+
+        val taxSeat = Seat("25", 2, 1, 0, 0, 1, length = 2, total_fare = 2300.55, base_fare = 2191.0)
+        assertEquals(2191.0, taxSeat.displayBaseFare, 0.01)
+        val chart = Chart(listOf(taxSeat), emptyList(), emptyList(), UniqFares = listOf(2300.55))
+        assertEquals(listOf(2191.0), chart.baseFareTiers)
     }
 }

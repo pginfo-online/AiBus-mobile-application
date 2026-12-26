@@ -244,13 +244,15 @@ class PaymentAndBookingsTest {
         val (vm, effects) = createVm()
         prepareReviewStep(vm, effects)
 
-        vm.checkout()
+        vm.options(wallet = true)
+        vm.checkout(PaymentMethodRequest.NetBanking(3003, "HDFC Bank"))
         waitUntil {
             effects.any { it is Effect.Pay && it.options.gatewayOrderId == "ord-001" } &&
                 vm.state.value.resumableId == "bk-001"
         }
 
         val checkoutCall = calls.first { it.path.endsWith("/bookings/checkout-session") }
+        assertTrue(checkoutCall.body.contains(""""useWallet":true"""))
         assertNotNull(checkoutCall.idempotencyKey)
         assertEquals(BuildConfig.CASHFREE_ENV, checkoutCall.cashfreeEnv)
         assertNotNull(store.read("pending"))

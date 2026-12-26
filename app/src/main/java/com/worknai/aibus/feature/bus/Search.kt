@@ -169,7 +169,7 @@ fun Home(s: State, vm: TravelViewModel, offers: com.worknai.aibus.feature.offers
                         contentColor = Color.White,
                     ) {
                         Text(
-                            "Verified operators • Instant M-ticket",
+                            "Verified operators • Best fares • Instant M-ticket",
                             Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 12.dp),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -840,7 +840,9 @@ fun Cities(s: State, vm: TravelViewModel, origin: Boolean, back: () -> Unit) {
                     }
                 }
             },
-            placeholder = { Text(if (origin) "From • City or state" else "To • City or state") },
+            placeholder = {
+                Text(if (origin) "Search boarding point or city" else "Search destination or city")
+            },
         )
         Spacer(Modifier.height(14.dp))
         val other = if (origin) s.to else s.from
@@ -1046,15 +1048,15 @@ fun ResultsScreen(s: State, vm: TravelViewModel) {
                         onClick = { sheet = true },
                         label = {
                             Text(
-                                if (selected.isEmpty()) "Sort & Filter"
-                                else "Filters (${selected.size})",
+                                if (selected.isEmpty()) "Filter & Sort"
+                                else "Filter & Sort (${selected.size})",
                                 fontWeight = FontWeight.SemiBold,
                             )
                         },
                         leadingIcon = { Icon(Icons.Outlined.Tune, null, Modifier.size(18.dp)) },
                         shape = RoundedCornerShape(10.dp),
                     )
-                    listOf("AC", "Sleeper", "Seater", "GPS", "Available", "Non-AC").forEach { tag ->
+                    listOf("AC", "Sleeper", "Seater", "GPS", "M-ticket", "Refundable").forEach { tag ->
                         val active = tag in selected
                         FilterChip(
                             selected = active,
@@ -1121,6 +1123,33 @@ fun ResultsScreen(s: State, vm: TravelViewModel) {
         }
 
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            if (s.signed && !s.balance.isNullOrBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = extras.successSoft,
+                    border = BorderStroke(1.dp, extras.success.copy(alpha = 0.2f)),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Outlined.AccountBalanceWallet,
+                            null,
+                            Modifier.size(17.dp),
+                            tint = extras.success,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "₹${s.balance} in your wallet",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface,
+                        )
+                    }
+                }
+            }
             if (selected.isNotEmpty() || sort != sortModes.first() || keyword.isNotBlank()) {
                 Row(
                     Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
@@ -1330,7 +1359,7 @@ fun ResultsScreen(s: State, vm: TravelViewModel) {
                     }
                     Box(Modifier.weight(1f)) {
                         Action(
-                            if (count == 1) "Show 1 bus" else "Show $count buses",
+                            if (count == 1) "Apply (1 bus)" else "Apply ($count buses)",
                             count > 0,
                         ) {
                             selected = draft
@@ -1357,45 +1386,35 @@ private fun RedBusResultCard(b: Bus, click: () -> Unit) {
     ) {
         Column(
             Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Boarding points pill strip (matching RedBus 14b_results_scroll.png)
+            // Boarding highlight chip (matching RedBus "Via ..." pill at top of card)
             b.BoardingPoints.firstOrNull()?.let { firstStop ->
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(7.dp),
                     color = extras.subtleSurface,
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Outlined.Place,
-                            null,
-                            Modifier.size(14.dp),
-                            tint = colors.primary,
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        val nextName = b.BoardingPoints.getOrNull(1)?.PickupName
-                        val summary =
-                            buildString {
-                                append("From: ${firstStop.PickupName}")
-                                if (nextName != null) append(" › $nextName")
-                                val extra = b.BoardingPoints.size - (if (nextName != null) 2 else 1)
-                                if (extra > 0) append("  +$extra stops")
-                            }
-                        Text(
-                            summary,
-                            fontSize = 12.sp,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    val nextName = b.BoardingPoints.getOrNull(1)?.PickupName
+                    val extra = b.BoardingPoints.size - (if (nextName != null) 2 else 1)
+                    val summary =
+                        buildString {
+                            append("Via ${firstStop.PickupName}")
+                            if (nextName != null) append(" › $nextName")
+                            if (extra > 0) append("  +$extra stops")
+                        }
+                    Text(
+                        summary,
+                        Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 
-            // Times + Duration + Fare row
+            // Departure —— Arrival & Base Fare (Tax excluded per RedBus UX)
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
@@ -1403,23 +1422,22 @@ private fun RedBusResultCard(b: Bus, click: () -> Unit) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Text(
                             b.DepartureTime.clockTime(),
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.ExtraBold,
                             fontSize = 19.sp,
                             color = colors.onSurface,
                         )
-                        Icon(
-                            Icons.AutoMirrored.Outlined.ArrowForward,
-                            null,
-                            Modifier.size(14.dp),
-                            tint = colors.onSurfaceVariant,
+                        Box(
+                            Modifier.width(16.dp)
+                                .height(1.5.dp)
+                                .background(colors.outline, RoundedCornerShape(1.dp))
                         )
                         Text(
                             b.ArrivalTime.clockTime(),
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                             fontSize = 17.sp,
                             color = colors.onSurfaceVariant,
                         )
@@ -1441,12 +1459,12 @@ private fun RedBusResultCard(b: Bus, click: () -> Unit) {
                     val seatsText =
                         when (b.AvailableSeats) {
                             0 -> "Sold out"
-                            1 -> "1 seat left"
-                            else -> "${b.AvailableSeats} seats left"
+                            1 -> "1 Seat"
+                            else -> "${b.AvailableSeats} Seats"
                         }
                     Text(
-                        listOf(b.Duration, seatsText).filter { it.isNotBlank() }.joinToString("  •  "),
-                        fontSize = 12.sp,
+                        listOf(b.Duration, seatsText).filter { it.isNotBlank() }.joinToString(" • "),
+                        fontSize = 12.5.sp,
                         fontWeight =
                             if (b.AvailableSeats in 1..4) FontWeight.SemiBold else FontWeight.Normal,
                         color =
@@ -1456,29 +1474,29 @@ private fun RedBusResultCard(b: Bus, click: () -> Unit) {
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        b.TotalFare.rupees(),
-                        fontWeight = FontWeight.Bold,
+                        b.displayFare.rupees(),
+                        fontWeight = FontWeight.ExtraBold,
                         fontSize = 20.sp,
                         color = colors.onSurface,
                     )
-                    Text(
-                        if (b.HasDiscount && b.DiscountPct != null && b.DiscountPct > 0)
-                            "${b.DiscountPct.toInt()}% OFF"
-                        else "Onwards",
-                        fontSize = 11.sp,
-                        fontWeight =
-                            if (b.HasDiscount && b.DiscountPct != null && b.DiscountPct > 0)
-                                FontWeight.Bold
-                            else FontWeight.Normal,
-                        color =
-                            if (b.HasDiscount && b.DiscountPct != null && b.DiscountPct > 0)
-                                extras.success
-                            else colors.onSurfaceVariant,
-                    )
+                    if (b.HasDiscount && b.DiscountPct != null && b.DiscountPct > 0) {
+                        Text(
+                            "${b.DiscountPct.toInt()}% OFF • Onwards",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = extras.success,
+                        )
+                    } else {
+                        Text(
+                            "Onwards",
+                            fontSize = 11.sp,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 
-            // Operator + Bus type + Green Rating Pill
+            // Operator + Bus type + RedBus stacked Green Rating Pill
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1487,63 +1505,88 @@ private fun RedBusResultCard(b: Bus, click: () -> Unit) {
                     Text(
                         b.CompanyName,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
+                        fontSize = 15.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        b.BusTypeName,
-                        fontSize = 12.sp,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (b.IsPremium) {
+                            Icon(
+                                Icons.Outlined.Diamond,
+                                null,
+                                Modifier.size(13.dp),
+                                tint = colors.secondary,
+                            )
+                        }
+                        Text(
+                            b.BusTypeName,
+                            fontSize = 12.sp,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                b.ratingLabel?.let { RatingBadge(it) }
+                b.ratingLabel?.let { rating ->
+                    Spacer(Modifier.width(8.dp))
+                    RatingBadge(rating)
+                }
                     ?: if (!enabled) {
                         StatusPill("Closed", colors.surfaceVariant, colors.onSurfaceVariant)
                     } else Unit
             }
 
-            // Amenities / Badges footer
-            val tags =
+            // Checkmark trust highlights matching RedBus bus card footer
+            val highlights =
                 buildList {
-                    if (b.IsGPS) add("Live tracking")
+                    if (b.IsGPS) add("Live Tracking")
                     if (b.MTicket) add("M-ticket")
-                    if (b.NonRefundable) add("Non-refundable")
-                    addAll(b.Amenities.take(2))
-                }.distinct()
-            if (tags.isNotEmpty() || enabled) {
-                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.7f))
+                    if (!b.NonRefundable) add("Refundable")
+                    addAll(b.Amenities)
+                }.distinct().take(3)
+            if (highlights.isNotEmpty() || enabled) {
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
                 Row(
                     Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
-                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        tags.take(4).forEach { tag ->
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = extras.subtleSurface,
+                        highlights.forEach { tag ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
+                                Icon(
+                                    Icons.Outlined.Check,
+                                    null,
+                                    Modifier.size(13.dp),
+                                    tint = colors.secondary,
+                                )
                                 Text(
                                     tag,
-                                    Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = colors.onSurfaceVariant,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
                     }
                     if (enabled) {
                         Spacer(Modifier.width(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.align(Alignment.Bottom),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                "View seats",
+                                "Select seats",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = colors.primary,

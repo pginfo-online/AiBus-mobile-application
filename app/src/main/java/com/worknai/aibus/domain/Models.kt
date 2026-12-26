@@ -46,9 +46,17 @@ data class Bus(
     val IsBookingOpen: Boolean = true,
     val Rating: JsonElement? = null,
 ) {
-    val ratingLabel: String?
+    val displayFare: Double
+        get() = BaseFare.takeIf { it > 0.0 } ?: TotalFare
+
+    val taxAmount: Double
+        get() = ServiceTax.takeIf { it > 0.0 } ?: (TotalFare - displayFare).coerceAtLeast(0.0)
+
+    val ratingScore: Double?
         get() = (Rating as? JsonPrimitive)?.doubleOrNull?.takeIf { it > 0 && it <= 5 }
-            ?.let { "★  " + String.format(java.util.Locale.ROOT, "%.1f", it) }
+
+    val ratingLabel: String?
+        get() = ratingScore?.let { "★  " + String.format(java.util.Locale.ROOT, "%.1f", it) }
 }
 
 @Serializable data class Results(val results: List<Bus>)
@@ -85,6 +93,12 @@ data class Seat(
 
     val isBookedFemale
         get() = seat_status == -3
+
+    val displayBaseFare: Double
+        get() = base_fare.takeIf { it > 0.0 } ?: total_fare
+
+    val seatTax: Double
+        get() = (total_fare - displayBaseFare).coerceAtLeast(0.0)
 }
 
 @Serializable
@@ -118,7 +132,15 @@ data class Chart(
     val NonRefundable: Boolean = false,
     val SuretyScore: Double? = null,
     val CancellationPolicy: JsonElement? = null,
-)
+) {
+    val baseFareTiers: List<Double>
+        get() =
+            Layout.filter { it.available }
+                .map { it.displayBaseFare }
+                .distinct()
+                .sorted()
+                .ifEmpty { UniqFares.distinct().sorted() }
+}
 
 @Serializable
 data class Passenger(
@@ -277,11 +299,99 @@ data class WalletInfo(
 )
 
 @Serializable
+data class PaymentOptionChoice(
+    val category: String,
+    val code: String,
+    val displayName: String,
+    val nick: String? = null,
+    val group: String? = null,
+)
+
+@Serializable
+data class PaymentOptionsResult(
+    val gateway: String = "CASHFREE",
+    val environment: String = "sandbox",
+    val source: String = "catalog",
+    val enabledModes: List<String> = emptyList(),
+    val upi: List<PaymentOptionChoice> = emptyList(),
+    val cards: List<PaymentOptionChoice> = emptyList(),
+    val netbanking: List<PaymentOptionChoice> = emptyList(),
+    val wallets: List<PaymentOptionChoice> = emptyList(),
+    val payLater: List<PaymentOptionChoice> = emptyList(),
+    val emi: List<PaymentOptionChoice> = emptyList(),
+)
+
+data class DeviceUpiApp(
+    val appId: String,
+    val displayName: String,
+    val iconBase64: String = "",
+)
+
+sealed interface PaymentMethodRequest {
+    data object AllCashfreeCheckout : PaymentMethodRequest
+    data class UpiIntentChooser(val fallbackToWeb: Boolean = false) : PaymentMethodRequest
+    data class UpiIntentApp(val packageName: String, val appName: String) : PaymentMethodRequest
+    data class UpiCollect(val upiId: String) : PaymentMethodRequest
+    data class CardDirect(
+        val number: String,
+        val holderName: String,
+        val expiryMM: String,
+        val expiryYY: String,
+        val cvv: String,
+        val saveCard: Boolean = false,
+    ) : PaymentMethodRequest
+    data class NetBanking(val bankCode: Int, val bankName: String) : PaymentMethodRequest
+    data class Wallet(val provider: String, val displayName: String, val phone: String) : PaymentMethodRequest
+    data class PayLater(val provider: String, val displayName: String, val phone: String) : PaymentMethodRequest
+}
+
+data class FareBreakdown(
+    val baseFare: Double,
+    val taxAmount: Double,
+    val totalBeforeAdjustments: Double,
+    val couponDiscount: Double,
+    val afterCoupon: Double,
+    val walletApplied: Double,
+    val finalPayable: Double,
+)
+
+fun roundRupees(value: Double): Double = kotlin.math.round(value * 100.0) / 100.0
+
+fun computeFareBreakdown(
+    selected: List<Seat>,
+    hold: Hold?,
+    discount: Discount?,
+    useWallet: Boolean,
+    walletBalance: Double,
+): FareBreakdown {
+    val seatBase = roundRupees(selected.sumOf { it.displayBaseFare })
+    val seatTotal = roundRupees(selected.sumOf { it.total_fare })
+    val totalRaw = roundRupees(hold?.totalFare ?: seatTotal)
+    val tax = roundRupees((totalRaw - seatBase).coerceAtLeast(0.0))
+    val couponDisc = roundRupees(discount?.discountAmount?.coerceAtLeast(0.0) ?: 0.0)
+    val afterCoupon = roundRupees(discount?.finalPayableAmount ?: (totalRaw - couponDisc).coerceAtLeast(0.0))
+    val walletAmt =
+        if (useWallet && walletBalance > 0.0) roundRupees(minOf(walletBalance, afterCoupon))
+        else 0.0
+    val payable = roundRupees((afterCoupon - walletAmt).coerceAtLeast(0.0))
+    return FareBreakdown(
+        baseFare = seatBase,
+        taxAmount = tax,
+        totalBeforeAdjustments = totalRaw,
+        couponDiscount = couponDisc,
+        afterCoupon = afterCoupon,
+        walletApplied = walletAmt,
+        finalPayable = payable,
+    )
+}
+
+@Serializable
 data class Payment(
     val merchantTxnId: String,
     val gatewayOrderId: String,
     val gateway: String,
     val sdkPayload: CashfreeSession,
+    val paymentOptions: PaymentOptionsResult? = null,
 ) {
     // Never launch a URL supplied in an API response or expose the SDK token in a URI.
     fun checkoutUrl(api: String, expectedEnvironment: String): String {

@@ -37,15 +37,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.compose.*
 import com.cashfree.pg.api.CFPaymentGatewayService
-import com.cashfree.pg.core.api.CFSession
 import com.cashfree.pg.core.api.callback.CFCheckoutResponseCallback
 import com.cashfree.pg.core.api.utils.CFErrorResponse
-import com.cashfree.pg.core.api.webcheckout.CFWebCheckoutPayment
 import com.worknai.aibus.domain.*
 import com.worknai.aibus.feature.*
 import com.worknai.aibus.feature.bus.*
 import com.worknai.aibus.feature.offers.*
 import com.worknai.aibus.feature.trips.*
+import com.worknai.aibus.payment.CashfreeCheckoutEngine
 import com.worknai.aibus.ui.*
 import dagger.hilt.android.*
 import java.time.format.DateTimeFormatter
@@ -59,6 +58,9 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
     private val model: TravelViewModel by viewModels()
 
     private var browserOrder: String? = null
+    private var lastAttemptedPayload: Payment? = null
+    private var lastThemeMode: String = "System"
+    private val webFallbackUsedOrders = mutableSetOf<String>()
     private val checkoutTab =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val data = result.data
@@ -129,9 +131,15 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
         enableEdgeToEdge()
         setContent {
             val mode by model.theme.collectAsStateWithLifecycle()
+            lastThemeMode = mode
+            LaunchedEffect(Unit) {
+                val apps = CashfreeCheckoutEngine.installedUpiApps(this@MainActivity)
+                model.setDeviceUpiApps(apps)
+            }
             AiTheme(mode) {
-                Root(model, offers, mode) { payload ->
+                Root(model, offers, mode) { payload, method ->
                     try {
+                        lastAttemptedPayload = payload
                         if (!BuildConfig.NATIVE_CHECKOUT) {
                             val url = payload.checkoutUrl(BuildConfig.API, BuildConfig.CASHFREE_ENV)
                             browserOrder = payload.gatewayOrderId
@@ -145,24 +153,14 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
                             )
                             return@Root
                         }
-                        val data = payload.validatedSession(BuildConfig.CASHFREE_ENV)
-                        val cfEnvironment =
-                            if (data.environment == "sandbox") CFSession.Environment.SANDBOX
-                            else CFSession.Environment.PRODUCTION
-                        val session =
-                            CFSession.CFSessionBuilder()
-                                .setEnvironment(cfEnvironment)
-                                .setOrderId(data.orderId)
-                                .setPaymentSessionID(data.paymentSessionId)
-                                .build()
-                        val checkout =
-                            CFWebCheckoutPayment.CFWebCheckoutPaymentBuilder()
-                                .setSession(session)
-                                .build()
-                        cashfreeService().apply {
-                            setCheckoutCallback(this@MainActivity)
-                            doPayment(this@MainActivity, checkout)
-                        }
+                        CashfreeCheckoutEngine.launch(
+                            activity = this@MainActivity,
+                            callback = this@MainActivity,
+                            payload = payload,
+                            method = method,
+                            expectedEnv = BuildConfig.CASHFREE_ENV,
+                            fallbackPhone = model.state.value.phone,
+                        )
                     } catch (e: Exception) {
                         browserOrder = null
                         android.util.Log.w(
@@ -174,8 +172,8 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
                             if (payload.sdkPayload.environment != BuildConfig.CASHFREE_ENV)
                                 "This payment belongs to a different environment. Check your build and server."
                             else if (e is android.content.ActivityNotFoundException)
-                                "No browser available. Enable a browser and resume the original payment."
-                            else null,
+                                "Requested payment app is unavailable. Try another payment option or Cashfree Checkout."
+                            else e.message?.takeIf { it.isNotBlank() },
                         )
                     }
                 }
@@ -186,21 +184,53 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
     override fun onPaymentVerify(orderID: String?) =
         model.paymentResult(orderID, interrupted = false)
 
-    override fun onPaymentFailure(error: CFErrorResponse?, orderID: String?) =
+    override fun onPaymentFailure(error: CFErrorResponse?, orderID: String?) {
+        val msg = error?.message
+        val untrustedInstallSource =
+            msg?.contains("trusted source", ignoreCase = true) == true ||
+                msg?.contains("whitelisted app store", ignoreCase = true) == true ||
+                msg?.contains("play store", ignoreCase = true) == true
+        val payload = lastAttemptedPayload
+        val resolvedOrderId = orderID ?: payload?.gatewayOrderId
+        if (
+            untrustedInstallSource &&
+                payload != null &&
+                resolvedOrderId != null &&
+                resolvedOrderId == payload.gatewayOrderId &&
+                webFallbackUsedOrders.add(resolvedOrderId)
+        ) {
+            val url =
+                runCatching { payload.checkoutUrl(BuildConfig.API, BuildConfig.CASHFREE_ENV) }
+                    .getOrNull()
+            if (url != null) {
+                browserOrder = resolvedOrderId
+                checkoutTab.launch(
+                    PaymentCheckoutActivity.createIntent(
+                        this@MainActivity,
+                        url,
+                        resolvedOrderId,
+                        lastThemeMode,
+                    )
+                )
+                return
+            }
+        }
         model.paymentResult(
             orderId = orderID,
             interrupted = true,
             errorMessage = error?.message,
             errorCode = error?.code,
         )
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Root(
     vm: TravelViewModel,
     offers: OffersViewModel,
     mode: String,
-    pay: (Payment) -> Unit,
+    pay: (Payment, PaymentMethodRequest) -> Unit,
 ) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
@@ -282,7 +312,7 @@ private fun Root(
                                 }
                             }
                         }
-                        is Effect.Pay -> pay(event.options)
+                        is Effect.Pay -> pay(event.options, event.method)
                     }
                 }
             }
@@ -314,6 +344,9 @@ private fun Root(
             if (page in listOf(Page.Origin, Page.Destination)) colors.surface
             else colors.background,
         topBar = {
+            if (page == Page.Review) {
+                // Dedicated RedBus-style payment header rendered inside PaymentsScreen
+            } else {
             Surface(
                 color = if (page == Page.Home) extras.headerTop else colors.surface,
                 shadowElevation = if (page in listOf(Page.Home, Page.Origin, Page.Destination)) 0.dp else 1.dp,
@@ -582,6 +615,7 @@ private fun Root(
                     }
                 }
             }
+            }
         },
         bottomBar = {
             AnimatedVisibility(
@@ -717,7 +751,7 @@ private fun Root(
                                 Page.Seats -> Seats(s, vm)
                                 Page.Points -> Points(s, vm)
                                 Page.Passengers -> Passengers(s, vm)
-                                Page.Review -> Review(s, vm)
+                                Page.Review -> Review(s, vm, offers, onBack = ::back)
                                 Page.Account -> Account(s, vm, mode)
                                 Page.Wallet -> WalletScreen(s, vm)
                                 Page.Directory -> Directory(s, vm)

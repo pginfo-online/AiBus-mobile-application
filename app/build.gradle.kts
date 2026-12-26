@@ -16,7 +16,7 @@ android {
         applicationId = "com.worknai.aibus"
         minSdk = 26
         targetSdk = 37
-        versionCode = 9
+        versionCode = 11
         versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -25,7 +25,7 @@ android {
     buildTypes {
         debug {
             val usb = providers.gradleProperty("AIBUS_USB_UAT").orNull == "true"
-            val sdkTest = providers.gradleProperty("AIBUS_TEST_NATIVE_CHECKOUT").orNull == "true"
+            val sdkTest = providers.gradleProperty("AIBUS_TEST_NATIVE_CHECKOUT").orNull?.let { it == "true" } ?: true
             buildConfigField("boolean", "NATIVE_CHECKOUT", sdkTest.toString())
             applicationIdSuffix = if (usb) ".uat" else ".debug"
             val endpoint = if (usb) {
@@ -39,7 +39,7 @@ android {
             buildConfigField("String", "CASHFREE_ENV", "\"sandbox\"")
         }
         release {
-            buildConfigField("boolean", "NATIVE_CHECKOUT", "false")
+            buildConfigField("boolean", "NATIVE_CHECKOUT", "true")
             val url = providers.gradleProperty("AIBUS_API")
                 .orElse("https://api.aibus.store/api/v1/")
                 .get()

@@ -491,6 +491,14 @@ internal constructor(
         return intent
     }
 
+    suspend fun paymentOptions(
+        amount: Double?,
+        paymentSessionId: String? = null,
+        bookingId: String? = null,
+    ): PaymentOptionsResult = read {
+        api.paymentOptions(amount, paymentSessionId, bookingId).value()
+    }
+
     suspend fun verify(
         id: String,
         key: String = UUID.randomUUID().toString(),

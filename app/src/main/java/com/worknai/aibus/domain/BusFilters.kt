@@ -73,7 +73,7 @@ fun List<Bus>.matching(filters: List<String>, sort: String, query: String): List
         }
         .let { rows ->
             when (sort) {
-                "Lowest fare" -> rows.sortedBy { it.TotalFare }
+                "Lowest fare" -> rows.sortedBy { it.displayFare }
                 "Shortest duration" -> rows.sortedBy { it.durationMinutes() }
                 "Earliest arrival" -> rows.sortedBy { it.ArrivalTime }
                 "Most seats" -> rows.sortedByDescending { it.AvailableSeats }

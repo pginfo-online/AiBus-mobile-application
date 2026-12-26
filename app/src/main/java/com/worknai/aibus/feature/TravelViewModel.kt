@@ -20,10 +20,10 @@ enum class Page(val title: String) {
     Origin("From"),
     Destination("To"),
     Results("Buses"),
-    Seats("Select seats"),
-    Points("Boarding & dropping"),
-    Passengers("Passenger information"),
-    Review("Review journey"),
+    Seats("Select Seats"),
+    Points("Select boarding & dropping points"),
+    Passengers("Passenger Information"),
+    Review("Payment Options"),
     Trips("Bookings"),
     Offers("Offers"),
     PickOffer("Choose offer"),
@@ -106,7 +106,19 @@ data class State(
     val historyCached: Boolean = false,
     val discount: Discount? = null,
     val preferredCode: String = "",
+    val hasGst: Boolean = false,
+    val gstNumber: String = "",
+    val gstCompany: String = "",
+    val paymentOptions: PaymentOptionsResult? = null,
+    val paymentOptionsLoading: Boolean = false,
+    val deviceUpiApps: List<DeviceUpiApp> = emptyList(),
 ) {
+    val walletBalanceNumeric: Double
+        get() = walletInfo?.walletBalance ?: balance?.toDoubleOrNull() ?: 0.0
+
+    val fareBreakdown: FareBreakdown
+        get() = computeFareBreakdown(selected, hold, discount, wallet, walletBalanceNumeric)
+
     val validRoute
         get() =
             from != null &&
@@ -156,7 +168,10 @@ data class State(
 sealed interface Effect {
     data class Open(val page: Page, val reset: Boolean = false) : Effect
 
-    data class Pay(val options: Payment) : Effect
+    data class Pay(
+        val options: Payment,
+        val method: PaymentMethodRequest = PaymentMethodRequest.AllCashfreeCheckout,
+    ) : Effect
 }
 
 private fun extractServerErrorMessage(e: HttpException): String? =
@@ -511,6 +526,37 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
         copy(email = email.trim(), phone = phone)
     }
 
+    fun setGst(enabled: Boolean, number: String = s.gstNumber, company: String = s.gstCompany) =
+        change {
+            copy(
+                hasGst = enabled,
+                gstNumber = number.uppercase().take(15),
+                gstCompany = company.take(100),
+            )
+        }
+
+    fun setDeviceUpiApps(apps: List<DeviceUpiApp>) = change { copy(deviceUpiApps = apps) }
+
+    fun loadPaymentOptions(
+        amount: Double? = s.fareBreakdown.finalPayable.takeIf { it >= 1.0 } ?: s.hold?.totalFare,
+        paymentSessionId: String? = null,
+        bookingId: String? = null,
+    ) {
+        if (s.paymentOptionsLoading) return
+        viewModelScope.launch(Dispatchers.IO) {
+            change { copy(paymentOptionsLoading = true) }
+            try {
+                val options = repo.paymentOptions(amount, paymentSessionId, bookingId)
+                ensureActive()
+                change { copy(paymentOptions = options) }
+            } catch (_: Exception) {
+                // Non-fatal: fallback UI uses local device UPI apps + Cashfree SDK
+            } finally {
+                change { copy(paymentOptionsLoading = false) }
+            }
+        }
+    }
+
     fun options(wallet: Boolean = s.wallet, coupon: String = s.coupon) = change {
         copy(
             wallet = wallet,
@@ -566,7 +612,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
     private var holdAttempt: Pair<HoldRequest, String>? = null
 
     fun reserve() {
-        if (s.writing || s.uncertain || s.busy || (s.coupon.isNotEmpty() && s.discount == null))
+        if (s.writing || s.uncertain || s.busy)
             return
         val r = s.reservation()
         val request = r.hold()
@@ -583,13 +629,18 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                 copy(hold = h, discount = discount?.takeIf { it.originalFare == h.totalFare })
             }
             open(Page.Review)
+            loadPaymentOptions(h.totalFare)
+            if (s.signed && s.walletInfo == null) loadWallet()
+            if (s.coupon.isNotBlank() && s.discount == null) {
+                applyOffer(s.coupon)
+            }
         }
     }
 
-    fun checkout() {
+    fun checkout(method: PaymentMethodRequest = PaymentMethodRequest.AllCashfreeCheckout) {
         if (s.uncertain || s.writing) return
         if (s.busy || (s.coupon.isNotEmpty() && s.discount == null)) return
-        val r = held?.copy(coupon = s.coupon) ?: return
+        val r = held?.copy(coupon = s.coupon, useWallet = s.wallet) ?: return
         val h = s.hold ?: return
         runTask(true) {
             val result =
@@ -609,6 +660,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
             held = null
             historyJob?.cancel()
             historyGeneration++
+            val resolvedOptions = result.paymentIntent?.paymentOptions ?: s.paymentOptions
             change {
                 copy(
                     trip = result.booking,
@@ -616,6 +668,7 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
                         result.booking.id.takeIf {
                             result.paymentIntent != null && result.booking.status == "PAYMENT_PENDING"
                         },
+                    paymentOptions = resolvedOptions,
                     preferredCode = "",
                     coupon = "",
                     discount = null,
@@ -630,11 +683,11 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
             }
             open(Page.Ticket, true)
             if (result.booking.status in listOf("HELD", "PAYMENT_PENDING"))
-                result.paymentIntent?.let { events.send(Effect.Pay(it)) }
+                result.paymentIntent?.let { events.send(Effect.Pay(it, method)) }
         }
     }
 
-    fun resumePayment() =
+    fun resumePayment(method: PaymentMethodRequest = PaymentMethodRequest.AllCashfreeCheckout) =
         runTask(true) {
             val p = repo.pending()?.takeIf { it.bookingId == s.trip?.id } ?: return@runTask
             repo.verify(p.bookingId)
@@ -642,7 +695,8 @@ constructor(private val repo: Repository, private val saved: SavedStateHandle) :
             changeTrip(latest)
             if (latest.status == "PAYMENT_PENDING") {
                 val order = repo.resume(p)
-                events.send(Effect.Pay(order))
+                order.paymentOptions?.let { opts -> change { copy(paymentOptions = opts) } }
+                events.send(Effect.Pay(order, method))
             }
         }
 

@@ -107,8 +107,7 @@ fun Seats(s: State, vm: TravelViewModel) {
     val deckKeys = remember(decks) { decks.keys.toList() }
     val fareTiers =
         remember(chart) {
-            (chart.UniqFares.takeIf { it.isNotEmpty() }
-                ?: chart.Layout.filter { it.available }.map { it.total_fare })
+            chart.baseFareTiers
                 .filter { it > 0 }
                 .distinct()
                 .sorted()
@@ -182,16 +181,7 @@ fun Seats(s: State, vm: TravelViewModel) {
         }
 
         var activeDeck by rememberSaveable(s.bus?.RouteBusId) { mutableStateOf(deckKeys.firstOrNull()) }
-        val widest =
-            decks.values.maxOfOrNull { deck ->
-                deck.maxOf { it.column + it.width.coerceAtLeast(1) }
-            } ?: 1
-        val window = androidx.compose.ui.platform.LocalWindowInfo.current
-        val screen =
-            with(androidx.compose.ui.platform.LocalDensity.current) {
-                window.containerSize.width.toDp()
-            }
-        val compact = deckKeys.size > 2 || minOf(screen, 640.dp) < (84 + widest * 96).dp
+        val compact = deckKeys.size > 2
 
         if (compact && deckKeys.size > 1) {
             Row(
@@ -231,63 +221,80 @@ fun Seats(s: State, vm: TravelViewModel) {
             }
         } else {
             BoxWithConstraints(
-                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                Modifier.weight(1f).fillMaxWidth(),
                 contentAlignment = Alignment.TopCenter,
             ) {
+                val dual = !compact && deckKeys.size > 1
                 val availableWidth =
-                    if (!compact && deckKeys.size > 1) (maxWidth - 12.dp) / 2 else maxWidth
-                Row(
-                    Modifier.fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 14.dp),
-                    horizontalArrangement =
-                        Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
-                ) {
-                    deckKeys
-                        .filter { !compact || it == activeDeck || activeDeck !in deckKeys }
-                        .forEach { deckNo ->
-                            val seats = decks[deckNo].orEmpty()
-                            if (seats.isNotEmpty()) {
-                                val cols = seats.maxOf { it.column + it.width.coerceAtLeast(1) }
-                                val rows = seats.maxOf { it.row + it.length.coerceAtLeast(1) }
-                                val cell = ((availableWidth - 36.dp) / cols).coerceIn(50.dp, 74.dp)
-                                val rowHeight =
-                                    if (seats.any { it.isSleeper }) 62.dp else 72.dp
-                                val width = cell * cols
-                                Surface(
-                                    Modifier.width(width + 24.dp),
-                                    shape = RoundedCornerShape(22.dp),
-                                    color = colors.surface,
-                                    border = BorderStroke(1.dp, colors.outlineVariant),
-                                    shadowElevation = 2.dp,
-                                ) {
-                                    Column(Modifier.padding(12.dp)) {
-                                        Row(
-                                            Modifier.fillMaxWidth().heightIn(min = 38.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                if (deckNo == 1) "Lower deck" else "Upper deck",
-                                                Modifier.weight(1f),
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                            if (deckNo == 1) {
-                                                SteeringWheelIcon(
-                                                    colors.onSurfaceVariant.copy(alpha = 0.7f)
+                    if (dual) (maxWidth * 0.62f).coerceIn(220.dp, 310.dp)
+                    else maxWidth - 24.dp
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        horizontalArrangement =
+                            if (dual) Arrangement.spacedBy(12.dp)
+                            else Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                    ) {
+                        deckKeys
+                            .filter { !compact || it == activeDeck || activeDeck !in deckKeys }
+                            .forEach { deckNo ->
+                                val seats = decks[deckNo].orEmpty()
+                                if (seats.isNotEmpty()) {
+                                    val cols = seats.maxOf { it.column + it.width.coerceAtLeast(1) }
+                                    val rows = seats.maxOf { it.row + it.length.coerceAtLeast(1) }
+                                    val hasSleeper = seats.any { it.isSleeper }
+                                    val innerPad = 10.dp
+                                    val outerPad = 8.dp
+                                    val cell =
+                                        if (dual) ((availableWidth - (innerPad + outerPad) * 2) / cols).coerceIn(48.dp, 68.dp)
+                                        else ((availableWidth - (innerPad + outerPad) * 2) / cols).coerceIn(50.dp, 74.dp)
+                                    val rowHeight = if (hasSleeper) 64.dp else 72.dp
+                                    val width = cell * cols
+                                    Surface(
+                                        Modifier.width(width + (innerPad + outerPad) * 2),
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = extras.subtleSurface.copy(alpha = 0.72f),
+                                        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.8f)),
+                                    ) {
+                                        Column(Modifier.padding(outerPad)) {
+                                            Row(
+                                                Modifier.fillMaxWidth()
+                                                    .heightIn(min = 42.dp)
+                                                    .padding(horizontal = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    if (deckNo == 1) "Lower deck" else "Upper deck",
+                                                    Modifier.weight(1f),
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
                                                 )
+                                                if (deckNo == 1) {
+                                                    SteeringWheelIcon(
+                                                        colors.onSurfaceVariant.copy(alpha = 0.7f),
+                                                        Modifier.size(28.dp),
+                                                    )
+                                                }
                                             }
-                                        }
-                                        HorizontalDivider(color = colors.outlineVariant)
-                                        Spacer(Modifier.height(14.dp))
-                                        Box(Modifier.size(width, rowHeight * rows)) {
-                                            seats.forEach { seat ->
-                                                val selected = seat in s.selected
-                                                val matchesFare =
-                                                    selectedFareFilter == null ||
-                                                        !seat.available ||
-                                                        seat.total_fare == selectedFareFilter
+                                            Surface(
+                                                Modifier.fillMaxWidth(),
+                                                shape = RoundedCornerShape(16.dp),
+                                                color = colors.surface,
+                                                border = BorderStroke(1.dp, colors.outlineVariant),
+                                            ) {
+                                                Box(
+                                                    Modifier.padding(innerPad)
+                                                        .size(width, rowHeight * rows)
+                                                ) {
+                                                    seats.forEach { seat ->
+                                                        val selected = seat in s.selected
+                                                        val matchesFare =
+                                                            selectedFareFilter == null ||
+                                                                !seat.available ||
+                                                                seat.displayBaseFare == selectedFareFilter
                                                 val tint =
                                                     when {
                                                         !seat.available && seat.isBookedFemale ->
@@ -322,7 +329,7 @@ fun Seats(s: State, vm: TravelViewModel) {
                                                         label = "SeatScale",
                                                     )
                                                 val label =
-                                                    if (seat.available) seat.total_fare.rupees()
+                                                    if (seat.available) seat.displayBaseFare.rupees()
                                                     else "Sold"
                                                 val description =
                                                     when (seat.restriction) {
@@ -388,9 +395,11 @@ fun Seats(s: State, vm: TravelViewModel) {
                                 }
                             }
                         }
+                    }
                 }
             }
         }
+    }
 
         // RedBus-style persistent bottom sheet + selected CTA
         Surface(
@@ -505,7 +514,7 @@ fun Seats(s: State, vm: TravelViewModel) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         HorizontalDivider(color = colors.outlineVariant)
                         FareSummary(s) { price = true }
-                        Action("Select boarding & dropping") { vm.go(Page.Points) }
+                        Action("Select boarding & dropping points") { vm.go(Page.Points) }
                     }
                 }
             }
@@ -536,12 +545,12 @@ fun Seats(s: State, vm: TravelViewModel) {
                                     if (seat.isSleeper) " • Sleeper" else " • Seater"
                             )
                         }
-                        Title(seat.total_fare.rupees())
+                        Title(seat.displayBaseFare.rupees())
                     }
                 }
                 HorizontalDivider(color = colors.outlineVariant)
                 FareSummary(s, expanded = true) { price = false }
-                Action("Select boarding & dropping") {
+                Action("Select boarding & dropping points") {
                     price = false
                     vm.go(Page.Points)
                 }
@@ -787,10 +796,10 @@ private fun RedBusSeatTile(
                     Modifier.align(Alignment.BottomCenter)
                         .padding(bottom = 5.dp)
                         .fillMaxWidth(0.64f)
-                        .height(5.dp)
-                        .border(
-                            1.dp,
-                            if (selected) Color.White else tint.copy(alpha = 0.7f),
+                        .height(6.dp)
+                        .background(
+                            if (selected) Color.White.copy(alpha = 0.35f)
+                            else tint.copy(alpha = 0.22f),
                             RoundedCornerShape(3.dp),
                         )
                 )
@@ -812,7 +821,7 @@ private fun RedBusSeatTile(
                 when {
                     !seat.available ->
                         Icon(
-                            Icons.Outlined.Close,
+                            Icons.Outlined.PersonOff,
                             null,
                             Modifier.size(16.dp),
                             tint = colors.outline,
@@ -870,8 +879,12 @@ private fun JourneyStops(title: String, city: String, stops: List<Pair<String, S
 private fun FareSummary(s: State, expanded: Boolean = false, click: () -> Unit) {
     val count = s.selected.size
     val label =
-        if (count == 1) "1 seat selected • ${s.selected.first().seat_no}"
-        else "$count seats selected • ${s.selected.joinToString(", ") { it.seat_no }}"
+        if (count == 1) "1 seat selected"
+        else "$count seats selected"
+    val baseTotal =
+        remember(s.selected) {
+            s.selected.sumOf { it.displayBaseFare.toBigDecimal() }.toDouble()
+        }
     Row(
         Modifier.fillMaxWidth()
             .clickable(onClickLabel = "Price breakup", onClick = click)
@@ -887,9 +900,9 @@ private fun FareSummary(s: State, expanded: Boolean = false, click: () -> Unit) 
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            s.selected.sumOf { it.total_fare.toBigDecimal() }.toDouble().rupees(),
+            baseTotal.rupees(),
             fontSize = 19.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.ExtraBold,
         )
         Icon(
             if (expanded) Icons.Outlined.IndeterminateCheckBox else Icons.Outlined.AddBox,
@@ -1207,11 +1220,11 @@ fun Passengers(s: State, vm: TravelViewModel) {
         }
     }
 
-    val totalSelectedFare =
+    var showPassengerBreakup by rememberSaveable { mutableStateOf(false) }
+    val baseSelectedFare =
         remember(s.selected) {
-            s.selected.sumOf { it.total_fare.toBigDecimal() }.toDouble()
+            s.selected.sumOf { it.displayBaseFare.toBigDecimal() }.toDouble()
         }
-    val payablePreview = s.discount?.finalPayableAmount ?: totalSelectedFare
 
     Column(Modifier.fillMaxSize().background(colors.background)) {
         Column(
@@ -1380,51 +1393,101 @@ fun Passengers(s: State, vm: TravelViewModel) {
                 }
 
                 Panel {
-                    Title("Passenger details")
-                    Note(
-                        "${s.selected.count { s.riders[it.seat_no]?.valid(it) == true }}/${s.selected.size} selected"
-                    )
-                    s.selected.forEach { seat ->
-                        val rider = s.riders[seat.seat_no] ?: Rider()
-                        val isFilled = rider.valid(seat)
+                    val assignedCount = s.selected.count { s.riders[it.seat_no]?.valid(it) == true }
+                    val nextUnfilledSeat =
+                        s.selected.firstOrNull { s.riders[it.seat_no]?.valid(it) != true }
+                            ?: s.selected.firstOrNull()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Title("Passenger details")
+                            Note("$assignedCount/${s.selected.size} Selected")
+                        }
+                    }
+                    if (nextUnfilledSeat != null) {
                         Surface(
-                            onClick = { editing = seat.seat_no },
+                            onClick = { editing = nextUnfilledSeat.seat_no },
                             shape = RoundedCornerShape(14.dp),
-                            color = if (isFilled) extras.subtleSurface else colors.primaryContainer,
-                            border =
-                                if (isFilled) BorderStroke(1.dp, colors.outlineVariant)
-                                else null,
+                            color = colors.primaryContainer,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
                             Row(
-                                Modifier.fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
-                                    if (isFilled) Icons.Outlined.PersonOutline
-                                    else Icons.Outlined.PersonAddAlt,
+                                    Icons.Outlined.PersonAddAlt,
                                     null,
-                                    tint = if (isFilled) colors.onSurface else colors.primary,
+                                    Modifier.size(19.dp),
+                                    tint = colors.onPrimaryContainer,
                                 )
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text(
-                                        if (isFilled) rider.name else "Add new passenger",
-                                        fontWeight = FontWeight.Bold,
-                                        color =
-                                            if (isFilled) colors.onSurface else colors.onPrimaryContainer,
-                                    )
-                                    Note(
-                                        "Seat ${seat.seat_no}" +
-                                            if (isFilled) " • ${rider.age} years • ${rider.gender}"
-                                            else ""
-                                    )
-                                }
-                                Icon(
-                                    if (isFilled) Icons.Outlined.Edit else Icons.Outlined.Add,
-                                    "Edit passenger",
-                                    tint = if (isFilled) colors.onSurfaceVariant else colors.primary,
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "Add new passenger",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = colors.onPrimaryContainer,
                                 )
                             }
+                        }
+                    }
+                    s.selected.forEach { seat ->
+                        val rider = s.riders[seat.seat_no] ?: Rider()
+                        val isFilled = rider.valid(seat)
+                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { editing = seat.seat_no }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier.size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.secondaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Outlined.PersonOutline,
+                                    null,
+                                    Modifier.size(20.dp),
+                                    tint = if (isFilled) colors.secondary else colors.onSurfaceVariant,
+                                )
+                            }
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Text(
+                                    if (isFilled) rider.name else "Select passenger for seat ${seat.seat_no}",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp,
+                                )
+                                Note(
+                                    if (isFilled) {
+                                        val genderName = if (rider.gender == "F") "Female" else "Male"
+                                        "$genderName, ${rider.age} Years"
+                                    } else {
+                                        if (seat.restriction.isNotEmpty())
+                                            "Tap to enter details (${if (seat.restriction == "F") "Women only" else "Men only"})"
+                                        else "Tap to add passenger details"
+                                    }
+                                )
+                            }
+                            Text(
+                                "Seat: ${seat.seat_no}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.onSurfaceVariant,
+                            )
+                            Checkbox(
+                                checked = isFilled,
+                                onCheckedChange = { checked ->
+                                    if (!checked && isFilled) {
+                                        vm.rider(seat, Rider(gender = seat.restriction))
+                                    } else {
+                                        editing = seat.seat_no
+                                    }
+                                },
+                                colors = CheckboxDefaults.colors(checkedColor = colors.primary),
+                            )
                         }
                     }
 
@@ -1435,19 +1498,17 @@ fun Passengers(s: State, vm: TravelViewModel) {
                                 saved.ageAt(s.date)?.toString().orEmpty(),
                                 saved.gender,
                             )
-                        val assigned = s.selected.firstOrNull { s.riders[it.seat_no] == candidate }
+                        val alreadyAssigned = s.selected.any { s.riders[it.seat_no] == candidate }
                         val available =
                             s.selected.firstOrNull {
                                 s.riders[it.seat_no]?.valid(it) != true && candidate.valid(it)
                             }
-                        if (assigned != null || available != null) {
-                            HorizontalDivider(color = colors.outlineVariant)
+                        if (!alreadyAssigned && available != null) {
+                            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
                             Row(
                                 Modifier.fillMaxWidth()
-                                    .toggleable(assigned != null, role = Role.Checkbox) {
-                                        if (assigned != null)
-                                            vm.rider(assigned, Rider(gender = assigned.restriction))
-                                        else if (available != null) vm.rider(available, candidate)
+                                    .toggleable(false, role = Role.Checkbox) {
+                                        vm.rider(available, candidate)
                                     }
                                     .heightIn(min = 56.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1455,53 +1516,72 @@ fun Passengers(s: State, vm: TravelViewModel) {
                                 Box(
                                     Modifier.size(38.dp)
                                         .clip(CircleShape)
-                                        .background(colors.secondaryContainer),
+                                        .background(extras.subtleSurface),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         Icons.Outlined.PersonOutline,
                                         null,
                                         Modifier.size(20.dp),
-                                        tint = colors.secondary,
+                                        tint = colors.onSurfaceVariant,
                                     )
                                 }
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                     Text(saved.name, fontWeight = FontWeight.Medium)
-                                    Note("${candidate.gender}  •  ${candidate.age} years")
+                                    val genderName = if (candidate.gender == "F") "Female" else "Male"
+                                    Note("$genderName, ${candidate.age} Years")
                                 }
-                                Checkbox(assigned != null, null)
+                                Checkbox(false, null)
                             }
                         }
                     }
                 }
 
+                // RedBus-style optional GSTIN card
                 Panel {
-                    com.worknai.aibus.feature.offers.Coupon(s, vm)
-                    if (s.signed) {
-                        HorizontalDivider(color = colors.outlineVariant)
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .toggleable(s.wallet, role = Role.Checkbox) {
-                                    vm.options(wallet = it)
-                                }
-                                .heightIn(min = 50.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .toggleable(s.hasGst, role = Role.Checkbox) {
+                                vm.setGst(it)
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "I have a GST number (optional)?",
+                            Modifier.weight(1f),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Checkbox(
+                            checked = s.hasGst,
+                            onCheckedChange = null,
+                            colors = CheckboxDefaults.colors(checkedColor = colors.primary),
+                        )
+                    }
+                    AnimatedVisibility(visible = s.hasGst) {
+                        Column(
+                            Modifier.padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Checkbox(s.wallet, null, Modifier.padding(end = 10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text("Use available wallet balance", fontWeight = FontWeight.Medium)
-                                s.balance?.let { Note("Available balance: ₹$it") }
+                            Field(
+                                "GSTIN",
+                                s.gstNumber,
+                                imeAction = ImeAction.Next,
+                            ) {
+                                vm.setGst(true, number = it, company = s.gstCompany)
+                            }
+                            Field(
+                                "Business / Company name",
+                                s.gstCompany,
+                                imeAction = ImeAction.Done,
+                            ) {
+                                vm.setGst(true, number = s.gstNumber, company = it)
                             }
                         }
-                    } else {
+                    }
+                    if (!s.signed) {
                         Note("Guest bookings are accessible on this device. Keep your ticket number.")
                     }
-                    Note(
-                        if (s.coupon.isNotEmpty() && s.discount == null)
-                            "Tap Apply to verify your coupon code before holding seats."
-                        else
-                            "Use the passenger’s full name and age (1–120). Select a gender for each seat."
-                    )
                 }
             }
         }
@@ -1628,170 +1708,101 @@ fun Passengers(s: State, vm: TravelViewModel) {
                 }
             }
 
-        Footer(
-            if (s.writing) "Holding seats…" else "Hold seats & review",
-            s.validForm && (s.coupon.isEmpty() || s.discount != null) && !s.busy && !s.uncertain,
-            summary = "Total  ${payablePreview.rupees()}",
-        ) {
-            vm.reserve()
-        }
-    }
-}
-
-@Composable
-fun Review(s: State, vm: TravelViewModel) {
-    val hold = s.hold ?: return
-    val expiry =
-        remember(hold) {
-            runCatching { Instant.parse(hold.expiresAt).epochSecond }
-                .getOrDefault(Instant.now().epochSecond + 600)
-        }
-    var left by remember(hold) { mutableLongStateOf(expiry - Instant.now().epochSecond) }
-    LaunchedEffect(hold) {
-        while (left > 0) {
-            delay(1000)
-            left = expiry - Instant.now().epochSecond
-        }
-    }
-    val baseFare =
-        remember(s.selected) { s.selected.sumOf { it.base_fare.toBigDecimal() }.toDouble() }
-    val taxFare =
-        remember(hold, baseFare) {
-            (hold.totalFare.toBigDecimal() - baseFare.toBigDecimal()).toDouble().coerceAtLeast(0.0)
-        }
-    val finalPayable = s.discount?.finalPayableAmount ?: hold.totalFare
-
-    Column(Modifier.fillMaxSize().background(colors.background)) {
-        // Hold expiry banner
-        Surface(
-            color =
-                when {
-                    left <= 0 -> colors.errorContainer
-                    left < 90 -> extras.warningSoft
-                    else -> extras.successSoft
-                },
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = gap, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        if (showPassengerBreakup) {
+            ModalBottomSheet(
+                onDismissRequest = { showPassengerBreakup = false },
+                containerColor = colors.surface,
             ) {
-                Icon(
-                    Icons.Outlined.Timer,
-                    null,
-                    Modifier.size(18.dp),
-                    tint =
-                        when {
-                            left <= 0 -> colors.error
-                            left < 90 -> extras.warning
-                            else -> extras.success
-                        },
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (left > 0) "Seats held for %d:%02d".format(left / 60, left % 60)
-                    else "Hold expired. Search again.",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    color =
-                        when {
-                            left <= 0 -> colors.error
-                            left < 90 -> extras.warning
-                            else -> extras.success
-                        },
-                )
-            }
-        }
-
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(gap),
-            verticalArrangement = Arrangement.spacedBy(gap),
-        ) {
-            Panel {
-                Title(s.bus?.CompanyName.orEmpty())
-                Note(s.bus?.BusTypeName.orEmpty())
-                HorizontalDivider(color = colors.outlineVariant)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(s.pickup?.PickupName.orEmpty(), fontWeight = FontWeight.SemiBold)
-                        Note(s.pickup?.PickupTime.orEmpty().tripTime())
-                    }
-                    Icon(
-                        Icons.AutoMirrored.Outlined.ArrowForward,
-                        null,
-                        Modifier.padding(horizontal = 8.dp).size(18.dp),
-                    )
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                        Text(s.drop?.DropoffName.orEmpty(), fontWeight = FontWeight.SemiBold)
-                        Note(s.drop?.DropoffTime.orEmpty().tripTime())
-                    }
-                }
-                HorizontalDivider(color = colors.outlineVariant)
-                s.selected.forEach {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState())
+                        .padding(horizontal = gap)
+                        .padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    SheetHeading("Price breakup") { showPassengerBreakup = false }
+                    s.selected.forEach { seat ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Seat", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Note("( ${seat.seat_no} )")
+                            }
                             Text(
-                                s.riders[it.seat_no]?.name.orEmpty(),
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Note(
-                                "Seat ${it.seat_no} • " +
-                                    if (it.deck == 1) "Lower deck" else "Upper deck"
+                                seat.displayBaseFare.rupees(),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
                             )
                         }
-                        Text(it.total_fare.rupees(), fontWeight = FontWeight.SemiBold)
+                    }
+                    HorizontalDivider(color = colors.outlineVariant)
+                    Row(
+                        Modifier.fillMaxWidth().clickable { showPassengerBreakup = false },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Amount", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Note("Tax excluded")
+                        }
+                        Text(
+                            baseSelectedFare.rupees(),
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        Icon(
+                            Icons.Outlined.IndeterminateCheckBox,
+                            "Hide breakup",
+                            Modifier.padding(start = 8.dp),
+                            tint = colors.onSurface,
+                        )
+                    }
+                    Action(
+                        if (s.writing) "Holding seats…" else "Pay now",
+                        s.validForm && !s.busy && !s.uncertain,
+                    ) {
+                        showPassengerBreakup = false
+                        vm.reserve()
                     }
                 }
-                Note("${s.email}  •  +91 ${s.phone}")
-            }
-
-            Panel {
-                Title("Fare breakdown")
-                if (baseFare > 0 && taxFare > 0) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Note("Base fare")
-                        Note(baseFare.rupees())
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Note("Taxes & operator fees")
-                        Note(taxFare.rupees())
-                    }
-                }
-                s.discount?.let { d ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Coupon (${d.coupon.code})", color = positive, fontWeight = FontWeight.Medium)
-                        Text("-${d.discountAmount.rupees()}", color = positive, fontWeight = FontWeight.Bold)
-                    }
-                }
-                HorizontalDivider(color = colors.outlineVariant)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Title("Payable total")
-                    Title(finalPayable.rupees())
-                }
-                com.worknai.aibus.feature.offers.Coupon(s, vm)
-                Note(
-                    if (s.wallet)
-                        "Your wallet will be charged up to the payable amount. Pay any remainder through Cashfree."
-                    else
-                        "Cashfree opens in your browser. Close the tab after payment to check your ticket. If debited, wait for confirmation before retrying."
-                )
-                if (left in 1..89) {
-                    Text(
-                        "Seat hold expires in less than 90 seconds — complete payment promptly or reselect seats if checkout declines.",
-                        color = colors.error,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Note("Leaving this page returns home. Unpaid holds expire automatically.")
             }
         }
 
-        Footer(
-            if (s.writing) "Processing…"
-            else if (s.wallet) "Pay with wallet" else "Continue to Cashfree",
-            left > 0 && (s.coupon.isEmpty() || s.discount != null) && !s.busy && !s.uncertain,
-            summary = "Total  ${finalPayable.rupees()}",
-        ) {
-            vm.checkout()
+        // RedBus sticky bottom bar showing Amount / Tax excluded + Pay now CTA
+        Surface(color = colors.surface, shadowElevation = 10.dp) {
+            Column(
+                Modifier.navigationBarsPadding().padding(horizontal = gap, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable(onClickLabel = "Price breakup") { showPassengerBreakup = true },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Amount", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text("Tax excluded", fontSize = 11.5.sp, color = colors.onSurfaceVariant)
+                    }
+                    Text(
+                        baseSelectedFare.rupees(),
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Icon(
+                        if (showPassengerBreakup) Icons.Outlined.IndeterminateCheckBox
+                        else Icons.Outlined.AddBox,
+                        "Price breakup",
+                        Modifier.padding(start = 8.dp),
+                        tint = colors.onSurface,
+                    )
+                }
+                Action(
+                    if (s.writing) "Holding seats…" else "Pay now",
+                    s.validForm && !s.busy && !s.uncertain,
+                ) {
+                    vm.reserve()
+                }
+            }
         }
     }
 }

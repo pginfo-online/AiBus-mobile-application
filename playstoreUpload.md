@@ -3,7 +3,7 @@
  build.gradele.kts file
 
 
- versionCode = 9
+ versionCode = 11
 
 
  ## 2 andriod studio
